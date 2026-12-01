@@ -118,11 +118,27 @@ class Normalized(Engine):
     def step(self,actions=None):
         if self.tick>=self.cfg.steps:return self.metrics()
         self.last_events=[];self._sense();order=self._order();tm=self.timing;dt=self.cfg.dt
+        runtime=self.worker_runtime
+        if runtime is not None:
+            if actions:raise ValueError("normalized engine requires worker commands instead of legacy actions")
+            runtime.begin_tick()
         for rid in order:
             r=self.robots[rid]
             if r.target is None and rid not in self.busy:
-                if self.variant.startswith('token'):self._token_decide(r)
-                else:self._set(r,self._rate(r))
+                if runtime is not None and not runtime.uses_native(rid):
+                    target=runtime.choose(rid)
+                    # The observation/action model is not the execution gate.
+                    # Check the live route and stock again before setting an intent.
+                    o=self.observation(rid)
+                    if target not in (HOME,WAIT) and (target not in o.distances or not r.stock):
+                        self.invalid+=1;self._event('invalid',robot=rid,reason='invalid worker destination');target=WAIT
+                    if target==HOME and o.home_distance is None:
+                        self.invalid+=1;self._event('invalid',robot=rid,reason='unreachable kitchen');target=WAIT
+                    self._set(r,target)
+                else:
+                    if self.variant.startswith('token'):self._token_decide(r)
+                    else:self._set(r,self._rate(r))
+                    if runtime is not None:runtime.record_native(rid,r.target)
         serviced=set()
         for rid in order:
             r=self.robots[rid];target=r.target

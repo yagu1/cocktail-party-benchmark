@@ -20,3 +20,13 @@ The benchmark is a prototype; planned items are not implemented merely because t
 - [ ] Verify Colab runtime; maintain compatibility and document remaining limitations.
 
 See [CHALLENGE_CATALOG.md](CHALLENGE_CATALOG.md) and [OBJECT_STATUS_API.md](OBJECT_STATUS_API.md).
+
+## Worker architecture
+
+- [x] Composable WorkerModel with optional body, capabilities/roles/authority, local information models and per-actor SQLite.
+- [x] Command, algorithm, LLM callback and task/coordination composite decisions; native adapters for seven reference methods; nonphysical coordinator and directed reports/commands.
+- [ ] Extract native token/auction protocol internals into reusable actor coordination modules without breaking reference behavior.
+- [ ] Expand destination interface into semantic actions, general message protocols, independent observation/acquisition decisions, dynamic role changes and network delays.
+- [ ] Validate actual LLM backends and compare equivalent information/authority conditions. Mock backend tests are not model evaluations.
+
+See [WORKER_MODEL.md](WORKER_MODEL.md).

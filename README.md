@@ -47,3 +47,7 @@ This initial public snapshot contains source, tests, configurations and notebook
 ## Configurable kitchens and status API
 
 See [Kitchen and object status API](docs/OBJECT_STATUS_API.md) and [challenge catalog](docs/CHALLENGE_CATALOG.md). B-L, B0 and B0-mobile accept independently positioned, sized rectangular kitchens; omit the layout for the original centered configuration. The administrative Python/localhost HTTP API provides per-kitchen, per-worker and per-guest status, validated setters and optional persistent per-object SQLite snapshots. Layout changes rebuild the scene before stepping; kitchens do not move while an experiment is active. Notebook 08 demonstrates the API. Finite kitchen capacity, preparation timers, explicit kitchen assignment and multi-type orders remain planned.
+
+## Composable workers
+
+[Worker Model](docs/WORKER_MODEL.md) separates physical embodiment, roles, capabilities, authority, observed demand/resources, communication and decisions. SimulationSession supports command-driven, algorithm-driven and injected LLM decisions with optional nonphysical coordinators and independent SQLite actor audits. Existing seven algorithms remain native reference adapters. See Notebook 09.

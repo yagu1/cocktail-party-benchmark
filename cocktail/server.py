@@ -29,9 +29,13 @@ def make_server(session,port=8765):
                 if p==["health"]:return self.send_json({"ok":True})
                 if p==["state"]:return self.send_json(e.state())
                 if p==["grid"]:return self.send_json({"grid":e.text()})
-                if p==["metrics"]:return self.send_json(e.metrics())
+                if p==["metrics"]:return self.send_json(session.metrics())
                 if p==["events"]:return self.send_json(e.last_events)
                 if len(p)==2 and p[0]=="observations":return self.send_json(e.observation(p[1]).as_dict())
+                if p==["workers"]:return self.send_json(session.get_worker_models())
+                if len(p)==2 and p[0]=="workers":return self.send_json(session.get_worker_models(p[1]))
+                if len(p)==3 and p[0]=="workers" and p[2]=="decisions":
+                    return self.send_json(session.get_worker_decisions(p[1]))
                 if p==["objects"]:return self.send_json({kind:session.get_status(kind) for kind in KINDS})
                 if p and p[0]=="objects" and len(p) in (2,3):
                     return self.send_json(session.get_status(p[1],p[2] if len(p)==3 else None))
@@ -57,6 +61,12 @@ def make_server(session,port=8765):
                 p=self.parts();data=self.body()
                 if p==["reset"]:return self.send_json(session.reset(**data))
                 if p==["step"]:return self.send_json(session.step(data.get("n",1),data.get("actions")))
+                if p==["workers","configure"]:
+                    if set(data)-{"workers","decisions"}:raise ValueError("provide workers and decisions only")
+                    return self.send_json(session.configure_workers(data.get("workers"),data.get("decisions")))
+                if len(p)==3 and p[0]=="workers" and p[2]=="command":
+                    if set(data)!={"destination"}:raise ValueError("provide destination only")
+                    return self.send_json(session.submit_command(p[1],data["destination"]))
                 return self.send_json({"error":"not found"},404)
             except (ValueError,TypeError,KeyError,RuntimeError) as exc:return self.send_json({"error":str(exc)},400)
     return HTTPServer(("127.0.0.1",port),Handler)

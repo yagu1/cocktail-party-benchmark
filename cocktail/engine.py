@@ -17,6 +17,7 @@ class Engine:
         self.kitchen_usage={kid:dict(robot_units=0,guest_units=0,robot_refill_visits=0,guest_refills=0)
                             for kid in self.kitchens}
         self._status_registry=None
+        self.worker_runtime=None
         tables=set()
         if cfg.profile=='b0':
             for x in (cfg.width//4,3*cfg.width//4):
@@ -103,7 +104,21 @@ class Engine:
         self._status_registry=StatusRegistry(self,directory)
         return self._status_registry
 
+    def configure_workers(self,specs=None,decisions=None,directory=None):
+        """Install worker actors at tick zero; native algorithms remain reference adapters."""
+        if self.tick!=0:raise ValueError("worker configuration requires tick 0")
+        from .workers import WorkerRuntime
+        from pathlib import Path
+        from uuid import uuid4
+        if directory is None and self._status_registry is not None and self._status_registry.directory is not None:
+            directory=Path(self._status_registry.directory)/f"worker_models_{uuid4().hex}"
+        new=WorkerRuntime(self,specs,decisions,directory)
+        old=self.worker_runtime;self.worker_runtime=new
+        if old is not None:old.close()
+        return new
+
     def _status_sync(self):
+        if self.worker_runtime is not None:self.worker_runtime.finish_tick()
         if self._status_registry is not None: self._status_registry.sync()
 
     def get_status(self,kind,object_id=None):
@@ -113,9 +128,13 @@ class Engine:
 
     def set_status(self,kind,object_id,patch):
         if self._status_registry is None: self.enable_status()
-        return self._status_registry.set(kind,object_id,patch)
+        value=self._status_registry.set(kind,object_id,patch)
+        if self.worker_runtime is not None:self.worker_runtime.finish_tick()
+        return value
 
     def close(self):
+        if self.worker_runtime is not None:
+            self.worker_runtime.close();self.worker_runtime=None
         if self._status_registry is not None:
             self._status_registry.close();self._status_registry=None
         for m in self.memories.values(): m.close()
@@ -165,13 +184,23 @@ class Engine:
         actions={} if actions is None else actions
         if not isinstance(actions,dict) or any(r not in self.robots for r in actions):raise ValueError('actions must map known robot IDs to destination IDs')
         self.last_events=[]; self._sense(); order=self._order()
+        runtime=self.worker_runtime
+        if runtime is not None:
+            if actions and not runtime.all_native():
+                raise ValueError("use worker commands instead of legacy external actions")
+            runtime.begin_tick()
         # External proposals are taken only for robots with no active destination.
         for rid in order:
             r=self.robots[rid]
             if r.target is not None:
                 if rid in actions:self.invalid+=1;self._event('invalid',robot=rid,reason='active operation')
                 continue
-            o=self.observation(rid); target=actions.get(rid,WAIT) if self.cfg.policy=='external' else self.policies[rid].choose(o)
+            o=self.observation(rid)
+            if runtime is not None and not runtime.uses_native(rid):
+                target=runtime.choose(rid)
+            else:
+                target=actions.get(rid,WAIT) if self.cfg.policy=='external' else self.policies[rid].choose(o)
+                if runtime is not None:runtime.record_native(rid,target)
             if not isinstance(target,str) or (target not in (HOME,WAIT) and (target not in o.distances or r.stock==0)) or (target==HOME and o.home_distance is None):
                 self.invalid+=1;self._event('invalid',robot=rid,reason='invalid destination');target=WAIT
             if target!=WAIT:

@@ -253,6 +253,10 @@ class MobileMixin:
             r=self.robots[rid]
             if r.target is not None or rid in serviced or rid in self.busy:
                 self.idle_goals.pop(rid,None);continue
+            # Explicit WAIT is a real wait for custom actor policies. Native
+            # reference algorithms retain their configured idle/patrol behavior.
+            if self.worker_runtime is not None and not self.worker_runtime.uses_native(rid):
+                self.idle_goals.pop(rid,None);continue
             if self.idle_mode=='stationary':continue
             goal=self.idle_goals.get(rid)
             if goal==r.pos or goal in self.grid.blocked:self.idle_goals.pop(rid,None);goal=None

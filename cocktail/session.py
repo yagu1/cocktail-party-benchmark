@@ -13,7 +13,8 @@ from .mobile import Mobile, MobileAuction, MobileReserved, MobileReservedAuction
 
 class SimulationSession:
     def __init__(self,cfg=None,*,profile=None,planner="legacy",policy=None,
-                 human=None,idle_mode="legacy",patrol_period_s=2.,status_dir=None):
+                 human=None,idle_mode="legacy",patrol_period_s=2.,status_dir=None,
+                 worker_specs=None,worker_decisions=None):
         self.cfg=cfg or Config()
         self.profile=profile or self.cfg.profile
         self.planner=planner
@@ -22,6 +23,8 @@ class SimulationSession:
         self.idle_mode=idle_mode
         self.patrol_period_s=patrol_period_s
         self.status_root=Path(status_dir) if status_dir is not None else None
+        self.worker_specs=worker_specs
+        self.worker_decisions=worker_decisions
         self.engine=self._new_engine(self.cfg)
         self.cfg=self.engine.cfg if self.planner=="legacy" else self.cfg
 
@@ -46,6 +49,7 @@ class SimulationSession:
         try:
             directory=self.status_root/f"run_{uuid4().hex}" if self.status_root is not None else None
             e.enable_status(directory)
+            e.configure_workers(self.worker_specs,self.worker_decisions)
         except Exception:
             e.close();raise
         return e
@@ -59,6 +63,32 @@ class SimulationSession:
     def get_kitchens(self):
         return self.get_status("kitchen")
 
+    def configure_workers(self,specs=None,decisions=None):
+        """Replace worker composition before stepping; retain it across resets."""
+        runtime=self.engine.configure_workers(specs,decisions)
+        self.worker_specs=specs;self.worker_decisions=decisions
+        return runtime.get()
+
+    def get_worker_models(self,worker_id=None):
+        self.engine.worker_runtime.finish_tick()
+        return self.engine.worker_runtime.get(worker_id)
+
+    def metrics(self):
+        result=self.engine.metrics()
+        if not self.engine.worker_runtime.all_native() or any(w.spec.body_id is None for w in self.engine.worker_runtime.workers.values()):
+            result["decision_control"]="worker_models"
+            result["worker_configuration"]=[{"spec":w.snapshot(self.engine.tick)["spec"],"decision":w.decision.describe()}
+                                             for w in self.engine.worker_runtime.workers.values()]
+        return result
+
+    def get_worker_decisions(self,worker_id,limit=100):
+        return self.engine.worker_runtime.decisions(worker_id,limit)
+
+    def submit_command(self,worker_id,destination):
+        """Administrative operator command; recipient must explicitly allow operator."""
+        from .workers.model import OPERATOR
+        return self.engine.worker_runtime.submit_command(OPERATOR,worker_id,destination)
+
     def reset(self,**config_patch):
         """Start a new run; retain prior on-disk databases in their run directories."""
         cfg=replace(self.cfg,**config_patch)
@@ -71,7 +101,7 @@ class SimulationSession:
             self.profile,self.policy=old_profile,old_policy
             raise
         old=self.engine;self.engine=new;self.cfg=cfg;old.close()
-        return new.metrics()
+        return self.metrics()
 
     def set_kitchens(self,kitchens):
         """Relocate/resize/add/remove kitchens before the first logical step."""
@@ -91,11 +121,11 @@ class SimulationSession:
 
     def step(self,n=1,actions=None):
         if type(n) is not int or not 1<=n<=10000:raise ValueError("n must be 1..10000")
-        if actions is not None and (self.planner!="legacy" or self.policy!="external" or n!=1):
+        if actions is not None and (self.planner!="legacy" or self.policy!="external" or n!=1 or not self.engine.worker_runtime.all_native()):
             raise ValueError("external actions require legacy external policy and n=1")
         for _ in range(min(n,self.engine.cfg.steps-self.engine.tick)):
             self.engine.step(actions)
-        return self.engine.metrics()
+        return self.metrics()
 
     def close(self):
         self.engine.close()

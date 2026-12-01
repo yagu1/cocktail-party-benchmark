@@ -61,3 +61,7 @@ python -m cocktail.mobile --seconds 30 --guests 8 --robots 2 --planners astar --
 ```
 
 For legacy CLI use Config JSON and `python -m cocktail run --config configs/two_kitchens_bl.json --out runs/bl --status-dir runs/bl_status`. The status directory must be empty for raw CLI runs. Mobile trace/status-dir requires a single policy/planner/seed. Metrics include the resolved kitchen_count and kitchen_layout; original kitchen_width/height fields are legacy defaults when explicit layouts exist. Notebook 08 supports the three profiles and database inspection; 01/02 accept a layout JSON.
+
+## Logical worker actors
+
+The existing worker object status endpoint is the physical body status. New `SimulationSession.get_worker_models` and `GET /workers` expose all actors, including nonphysical coordinators, through a separate per-actor SQLite audit store. See [WORKER_MODEL.md](WORKER_MODEL.md) for the configuration, command and decision APIs.
