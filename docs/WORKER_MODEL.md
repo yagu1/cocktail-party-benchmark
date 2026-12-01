@@ -77,3 +77,7 @@ Local HTTP (administrative, unauthenticated, not a policy sandbox):
 - POST /workers/{id}/command with {"destination":"HOME"} (operator only, subject to configured authority).
 
 See Notebook 09 for a CPU example and Notebook 06 for optional real LLM inference. The supplied backend in the CPU mock example is not an LLM result.
+
+## Spatial composition
+
+In non-oracle modes each embodied WorkerModel has its own WorkerMap. The detached map snapshot appears in context.observation.spatial; reachable frontier waypoints (WP:x:y) are permitted movement actions, alongside observed service destinations and discovered HOME. No hidden object position or true path cost is injected. Coordinator reports contain only the sending worker's own information, not a shared truth map. See [SPATIAL_MODEL.md](SPATIAL_MODEL.md) for modes and limits.

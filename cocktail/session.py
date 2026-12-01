@@ -37,7 +37,9 @@ class SimulationSession:
         else:
             if self.planner not in ("astar","upstream_st_astar") or self.policy not in POLICIES:
                 raise ValueError("unknown planner or normalized policy")
-            if cfg.observation!="global":raise ValueError("normalized/mobile engine requires global observation")
+            if cfg.map_mode=="oracle" and cfg.observation!="global":raise ValueError("normalized oracle engine requires global observation")
+            if cfg.map_mode!="oracle" and (self.planner!="astar" or self.policy not in ("nearest","gr","gric")):
+                raise ValueError("non-oracle maps require astar and nearest/gr/gric")
             auction=self.policy.endswith("_adapt")
             reserved=self.planner=="upstream_st_astar"
             if self.profile=="b0_mobile":
@@ -80,6 +82,16 @@ class SimulationSession:
             result["worker_configuration"]=[{"spec":w.snapshot(self.engine.tick)["spec"],"decision":w.decision.describe()}
                                              for w in self.engine.worker_runtime.workers.values()]
         return result
+
+    def get_environment_map(self):
+        """Administrative ground truth, not decision input."""
+        return self.engine.get_environment_map()
+
+    def get_worker_map(self,worker_id):
+        worker=self.engine.worker_runtime.workers[worker_id]
+        if worker.spec.body_id is None:
+            return {"mode":"reports_only","worker_id":worker_id,"map":None}
+        return self.engine.get_worker_map(worker.spec.body_id)
 
     def get_worker_decisions(self,worker_id,limit=100):
         return self.engine.worker_runtime.decisions(worker_id,limit)

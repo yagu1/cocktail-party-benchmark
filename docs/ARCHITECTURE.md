@@ -23,3 +23,7 @@ KitchenSpec defines independent rectangular footprints. Config.kitchens=None kee
 ## Worker composition
 
 The new `cocktail/workers/` package implements a common actor model with optional physical embodiment and composed demand/resource/observation/communication/action models, roles/capability/authority, independent storage and interchangeable DecisionModel. A coordinator is an actor, not a special global-truth reader. The existing execution engines are adapters; native policies retain their protocols, while custom proposals use a validated destination interface. See [WORKER_MODEL.md](WORKER_MODEL.md).
+
+## Spatial information boundary
+
+`spatial.py` defines EnvironmentMap, SensorPacket and individual WorkerMap. In non-oracle modes, all robot planning, observed destinations and distances are computed from the individual belief map; the true Grid is an execution rejection gate. WorkerModel composes the belief map, not the environment. Oracle mode retains the reference behavior. See [SPATIAL_MODEL.md](SPATIAL_MODEL.md).

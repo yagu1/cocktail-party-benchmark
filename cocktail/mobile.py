@@ -54,6 +54,8 @@ class Person:
 class MobileMixin:
     def __init__(self,cfg,policy,timing=Timing(),human=HumanConfig(),idle_mode="legacy",patrol_period_s=2.0):
         if cfg.profile!='b0':raise ValueError('mobile guests use the B0 demand profile')
+        if cfg.map_mode!='oracle' and idle_mode not in ('legacy','stationary'):
+            raise ValueError('non-oracle maps require legacy or stationary idle mode; frontier exploration replaces oracle patrol')
         super().__init__(cfg,policy,timing)
         self.human=human
         if idle_mode not in ('legacy','patrol','perimeter','kitchen','stationary'):raise ValueError(idle_mode)
@@ -112,6 +114,9 @@ class MobileMixin:
         self.table_rings=[frozenset(n for p in part for n in self.human_grid.neighbors(p)) for part in self.table_parts]
         for s in self.sites.values():s.volume=1.
         self._social_update(initial=True)
+        # The final mobile public/robot counter split supersedes the base
+        # fixed-guest setup; do not retain pre-initialization sensor records.
+        self._init_worker_maps()
         self.last_events=[];self._sense();self.check()
 
     def _social_graph(self):
@@ -221,6 +226,7 @@ class MobileMixin:
     def observation(self,rid):
         from dataclasses import replace
         o=super().observation(rid)
+        if self.worker_maps:return o
         # A rate policy requires an estimated return path; temporary isolation
         # is represented as an unavailable candidate, not a fictitious distance.
         return replace(o,distances={k:v for k,v in o.distances.items() if k in self.home_distances})
@@ -228,7 +234,7 @@ class MobileMixin:
     def _rate(self,r):
         # If the station is temporarily fully occupied, loaded robots can still
         # wait safely rather than divide by a missing home distance.
-        if r.stock and self.observation(r.id).home_distance is None:return 'WAIT'
+        if not self.worker_maps and r.stock and self.observation(r.id).home_distance is None:return 'WAIT'
         return super()._rate(r)
 
     def _token_decide(self,r):
@@ -236,6 +242,7 @@ class MobileMixin:
         return super()._token_decide(r)
 
     def _move(self,order,serviced):
+        if self.worker_maps:return super()._move(order,serviced)
         if hasattr(self,'paths'):
             # A group reset discards every old future commitment atomically.
             # Each remaining active target must get a new valid path before motion.
@@ -418,7 +425,7 @@ class MobileMixin:
                     del self.busy[rid];self.interrupted_service+=1;self._event('service_interrupted',robot=rid,target=r.target);self._release(r)
         # Cancel assignments whose request was fulfilled by another agent or
         # self-service. A moving reserved path cannot be truncated alone.
-        stale=[rid for rid,r in self.robots.items() if r.target is not None and r.target!=HOME and not self.sites[r.target].queue]
+        stale=[] if self.worker_maps else [rid for rid,r in self.robots.items() if r.target is not None and r.target!=HOME and not self.sites[r.target].queue]
         if stale and hasattr(self,'paths') and any(len(self.paths[rid])>1 for rid in stale):
             self.paths={rid:[r.pos] for rid,r in self.robots.items()};self.path_resets+=1
             self._event('trajectory_invalidate',reason='request_already_fulfilled',robots=list(self.robots))
@@ -502,6 +509,7 @@ class MobileReservedAuction(MobileMixin,ReservedAuction):pass
 
 def run(cfg,policy,planner='upstream_st_astar',human=HumanConfig(),trace=None,idle_mode='legacy',patrol_period_s=2.0,status_dir=None):
     if planner not in ('astar','upstream_st_astar'):raise ValueError(planner)
+    if cfg.map_mode!='oracle' and (planner!='astar' or policy not in ('nearest','gr','gric')):raise ValueError('non-oracle maps require astar and nearest/gr/gric')
     cls=(MobileReservedAuction if policy.endswith('_adapt') else MobileReserved) if planner=='upstream_st_astar' else (MobileAuction if policy.endswith('_adapt') else Mobile)
     e=cls(cfg,policy,human=human,idle_mode=idle_mode,patrol_period_s=patrol_period_s)
     try:
@@ -519,11 +527,11 @@ def run(cfg,policy,planner='upstream_st_astar',human=HumanConfig(),trace=None,id
     finally:e.close()
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--seconds',type=int,default=300);p.add_argument('--guests',type=int,default=20);p.add_argument('--robots',type=int,default=3);p.add_argument('--capacity',type=int,default=5);p.add_argument('--drink-time',type=float,default=120);p.add_argument('--wait-limit',type=float,default=30);p.add_argument('--table-width',type=int,default=2);p.add_argument('--table-height',type=int,default=2);p.add_argument('--no-social-mobility',action='store_true');p.add_argument('--no-self-seek',action='store_true');p.add_argument('--seed',type=int,default=0);p.add_argument('--seeds',type=int,default=1);p.add_argument('--policies',nargs='+',choices=POLICIES,default=['gric']);p.add_argument('--planners',nargs='+',choices=['astar','upstream_st_astar'],default=['upstream_st_astar']);p.add_argument('--out',default='mobile.csv');p.add_argument('--trace');p.add_argument('--kitchen-width',type=int,default=4);p.add_argument('--kitchen-height',type=int,default=3);p.add_argument('--idle-mode',choices=['legacy','stationary','patrol','perimeter','kitchen'],default='patrol');p.add_argument('--talk-drink-factor',type=float,default=.5);p.add_argument('--table-count',type=int,choices=[4,6],default=4);p.add_argument('--patrol-period',type=float,default=2.0);kitchen_args(p);p.add_argument('--status-dir');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--seconds',type=int,default=300);p.add_argument('--guests',type=int,default=20);p.add_argument('--robots',type=int,default=3);p.add_argument('--capacity',type=int,default=5);p.add_argument('--drink-time',type=float,default=120);p.add_argument('--wait-limit',type=float,default=30);p.add_argument('--table-width',type=int,default=2);p.add_argument('--table-height',type=int,default=2);p.add_argument('--no-social-mobility',action='store_true');p.add_argument('--no-self-seek',action='store_true');p.add_argument('--seed',type=int,default=0);p.add_argument('--seeds',type=int,default=1);p.add_argument('--policies',nargs='+',choices=POLICIES,default=['gric']);p.add_argument('--planners',nargs='+',choices=['astar','upstream_st_astar'],default=['upstream_st_astar']);p.add_argument('--out',default='mobile.csv');p.add_argument('--trace');p.add_argument('--kitchen-width',type=int,default=4);p.add_argument('--kitchen-height',type=int,default=3);p.add_argument('--idle-mode',choices=['legacy','stationary','patrol','perimeter','kitchen'],default='patrol');p.add_argument('--talk-drink-factor',type=float,default=.5);p.add_argument('--table-count',type=int,choices=[4,6],default=4);p.add_argument('--patrol-period',type=float,default=2.0);kitchen_args(p);p.add_argument('--status-dir');p.add_argument('--map-mode',choices=['oracle','known_static','local','mapping'],default='oracle');p.add_argument('--map-radius',type=int,default=4);a=p.parse_args()
     if (a.trace or a.status_dir) and len(a.policies)*len(a.planners)*a.seeds!=1:p.error('trace/status-dir requires a single run')
     rows=[]
     for seed in range(a.seed,a.seed+a.seeds):
-        cfg=Config(profile='b0',robots=a.robots,guests=a.guests,capacity=a.capacity,steps=a.seconds*2,dt=.5,drink_time=a.drink_time,observation='global',seed=seed,block_limit=16,table_count=a.table_count,table_width=a.table_width,table_height=a.table_height,kitchen_width=a.kitchen_width,kitchen_height=a.kitchen_height,kitchens=parse_kitchens(a.kitchen))
+        cfg=Config(profile='b0',robots=a.robots,guests=a.guests,capacity=a.capacity,steps=a.seconds*2,dt=.5,drink_time=a.drink_time,observation='global' if a.map_mode=='oracle' else 'local',map_mode=a.map_mode,map_radius=a.map_radius,seed=seed,block_limit=16,table_count=a.table_count,table_width=a.table_width,table_height=a.table_height,kitchen_width=a.kitchen_width,kitchen_height=a.kitchen_height,kitchens=parse_kitchens(a.kitchen))
         for policy in a.policies:
             for planner in a.planners:
                 row=run(cfg,policy,planner,HumanConfig(wait_limit_s=a.wait_limit,social_mobility=not a.no_social_mobility,self_seek_enabled=not a.no_self_seek,talk_drink_factor=a.talk_drink_factor),a.trace,a.idle_mode,a.patrol_period,a.status_dir);rows.append(row);print(policy,planner,seed,row['robot_served'],row['self_served'],flush=True)

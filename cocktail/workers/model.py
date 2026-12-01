@@ -90,6 +90,7 @@ class ActionModel:
     def update(self,observation,capabilities):
         allowed=["WAIT"]
         if "move" in capabilities:
+            allowed.extend(q['id'] for q in (observation.get('spatial') or {}).get('frontiers',[]))
             if "refill" in capabilities and observation.get("home_distance") is not None:
                 allowed.append("HOME")
             if "serve" in capabilities and observation.get("robot",{}).get("stock",0)>0:
@@ -131,6 +132,7 @@ class WorkerModel:
     observation: ObservationModel = field(default_factory=ObservationModel)
     communication: CommunicationModel = field(default_factory=CommunicationModel)
     action: ActionModel = field(default_factory=ActionModel)
+    spatial: object | None = None  # individual WorkerMap, never EnvironmentMap
 
     def __post_init__(self):
         self.self_state=SelfState(self.spec.body_id,status="idle" if self.spec.body_id else "coordinating")

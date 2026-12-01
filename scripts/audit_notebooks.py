@@ -18,6 +18,10 @@ LAYOUT=json.dumps([dict(id="BarA",x=1,y=1,width=2,height=2),dict(id="BarB",x=17,
 # Kitchen IDs must begin with K.
 LAYOUT=LAYOUT.replace("BarA","KA").replace("BarB","KB")
 CASES={
+ "spatial_mapping":("10",dict(seconds=12,map_mode="mapping",robots=2,map_radius=2),None),
+ "spatial_local":("10",dict(seconds=10,map_mode="local",profile="bl",robots=1,map_radius=2),None),
+ "spatial_known":("10",dict(seconds=10,map_mode="known_static",profile="b0",robots=2),None),
+ "spatial_oracle":("10",dict(seconds=5,map_mode="oracle",robots=1),None),
  "setup":("00",{},None),
  "interactive_default":("01",{},None),
  "interactive_changed":("01",dict(seconds=25,width=24,height=24,guests=12,robots=4,capacity=2,seed=3,policy="token_swap",planner="upstream_st_astar",table_count=6,kitchen_layout_json=LAYOUT,social_mobility=False,self_seek=False,persist_object_status=True),None),
@@ -47,7 +51,7 @@ CASES={
  "workers_invalid":("09",dict(mode="central_algorithm",policy="token"),"custom decisions/legacy"),
 }
 GROUPS={
- "setup-interactive":["setup","interactive_default","interactive_changed","interactive_stationary","interactive_bad_layout"],
+ "setup-interactive":["spatial_mapping","spatial_local","spatial_known","spatial_oracle","setup","interactive_default","interactive_changed","interactive_stationary","interactive_bad_layout"],
  "baseline":["baseline_default","baseline_both","baseline_subset"],
  "scale":["scale_default","scale_changed"],
  "data":["drinks_empty","drinks_csv","observations_default","observations_local","analysis_default","analysis_csv"],
@@ -151,6 +155,14 @@ def execute(name):
             assert len(kitchens)==len(ns["cfg"].kitchen_specs)
             if ns["move_kitchen"]:assert next(k for k in kitchens if k["id"]==ns["kitchen_id"])["x"]==ns["new_x"]
             if ns["persist_sqlite"]:assert list((run/"status").rglob("*.sqlite3"))
+        if prefix=="10":
+            assert len(ns["frames"])>=2 and ns["frames"][-1]["tick"]==ns["cfg"].steps
+            first=ns["frames"][0]["workers"][ns["ids"][0]]
+            last=ns["frames"][-1]["workers"][ns["ids"][0]]
+            if ns["map_mode"] in ("mapping","local"):assert first["known_fraction"]<1
+            if ns["map_mode"]=="mapping":assert last["known_fraction"]>=first["known_fraction"]
+            ns["show_frame"](len(ns["frames"])-1,ns["ids"][-1])
+            assert (run/"frames.jsonl").is_file()
         if prefix=="09":
             metrics=json.loads((run/"metrics.json").read_text())
             assert metrics["tick"]==ns["cfg"].steps

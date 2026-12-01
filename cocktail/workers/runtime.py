@@ -54,7 +54,7 @@ class WorkerRuntime:
         try:
             for s in specs:
                 store=WorkerStore(self.directory/f"{s.id}.sqlite3" if self.directory is not None else ":memory:")
-                w=WorkerModel(s,resolved[s.id],store)
+                w=WorkerModel(s,resolved[s.id],store,spatial=engine.worker_maps.get(s.body_id))
                 self.workers[s.id]=w
                 if s.body_id is not None:self.by_body[s.body_id]=w
             self.finish_tick()

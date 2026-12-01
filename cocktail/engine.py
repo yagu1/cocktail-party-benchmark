@@ -5,6 +5,7 @@ import random, math, json
 from .model import Config, Grid, Site, Robot, Peer, Observation, poisson
 from .memory import Memory
 from .policies import Policy, HOME, WAIT
+from .spatial import EnvironmentMap, WorkerMap, parse_waypoint
 
 class Engine:
     def __init__(self,cfg:Config):
@@ -27,6 +28,10 @@ class Engine:
                         raise ValueError('table footprint overlaps another table, station, or boundary')
                     tables.update(part)
         self.tables=frozenset(tables)
+        self.environment_map=EnvironmentMap(cfg.width,cfg.height,self.tables|self.kitchen)
+        self.worker_maps={}
+        if cfg.map_mode!='oracle' and cfg.policy not in ('nearest','gr','gric','external'):
+            raise ValueError('non-oracle maps support nearest/gr/gric/external only')
         self.grid=Grid(cfg.width,cfg.height,tables|self.kitchen)
         self.robot_ports=self._ports(self.grid)
         self.guest_ports=dict(self.robot_ports)
@@ -54,6 +59,7 @@ class Engine:
         free.sort(key=lambda p:(min(abs(p[0]-k.anchor[0])+abs(p[1]-k.anchor[1]) for k in self.kitchens.values()),p))
         if cfg.robots>len(free): raise ValueError('too many robots')
         self.robots={f'R{i+1:03d}':Robot(f'R{i+1:03d}',free[i],cfg.capacity,cfg.capacity) for i in range(cfg.robots)}
+        self._init_worker_maps()
         self.memories={r:Memory() for r in self.robots}; self.peer_records={r:{} for r in self.robots}
         self.policies={r:Policy(cfg.policy,random.Random(cfg.seed+30011+i),cfg.dt,cfg.random_visit) for i,r in enumerate(self.robots)}
         # For static geometry, distances for each possible service cell can be computed once.
@@ -64,6 +70,13 @@ class Engine:
         self.home_distances={k:min(self.home_map[p] for p in ps if p in self.home_map) for k,ps in self.goals.items() if any(p in self.home_map for p in ps)}
         if any(s not in self.home_distances for s in self.sites): raise ValueError('unreachable demand site in layout')
         self._sense(); self.check()
+    def _init_worker_maps(self):
+        c=self.cfg
+        if c.map_mode!='oracle':
+            self.worker_maps={rid:WorkerMap(c.width,c.height,c.map_mode,
+                              self.environment_map.static_blocked if c.map_mode=='known_static' else ())
+                              for rid in self.robots}
+
     def _ports(self,grid):
         result={}
         for kid,k in self.kitchens.items():
@@ -158,6 +171,13 @@ class Engine:
     def _peer(self,r):return Peer(r.id,r.pos,r.stock,r.target)
     def _sense(self):
         cfg=self.cfg; packets={}
+        if self.worker_maps:
+            for rid,m in self.worker_maps.items():
+                packet=self.environment_map.sense(self,rid,cfg.map_radius)
+                m.ingest(packet)
+                self.memories[rid].update([(s.id,s.count,s.observed_tick,s.source) for s in packet.sites])
+                self.peer_records[rid]={p.id:p for p in packet.peers}
+            return
         for r in self.robots.values():
             visible=lambda p: cfg.observation=='global' or abs(p[0]-r.pos[0])+abs(p[1]-r.pos[1])<=cfg.radius
             rows=[(s.id,len(s.queue),self.tick,r.id) for s in self.sites.values() if visible(s.pos)]
@@ -173,9 +193,85 @@ class Engine:
             for r in self.robots.values():
                 self.peer_records[r.id]={o.id:self._peer(o) for o in self.robots.values() if abs(o.pos[0]-r.pos[0])+abs(o.pos[1]-r.pos[1])<=cfg.radius}
     def observation(self,rid):
-        r=self.robots[rid]; dist,_=self.grid.paths(r.pos)
+        r=self.robots[rid]
+        if self.worker_maps:
+            return self.worker_maps[rid].observation(r,self.cfg.profile,self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.speed)
+        dist,_=self.grid.paths(r.pos)
         ds={k:min(dist[p] for p in ps if p in dist) for k,ps in self.goals.items() if any(p in dist for p in ps)}
         return Observation(self.tick,self._peer(r),r.capacity,r.delivered_trip,r.last_site,self.memories[rid].views(self.sites.values(),self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.profile),tuple(self.peer_records[rid].values()),{k:v for k,v in ds.items() if k!=HOME},self.home_distances.copy(),ds.get(HOME),self.cfg.speed,self.cfg.profile)
+    def get_environment_map(self):
+        return self.environment_map.snapshot(self)
+
+    def get_worker_map(self,rid):
+        if rid in self.worker_maps:return self.worker_maps[rid].snapshot()
+        if rid not in self.robots:raise KeyError(rid)
+        # Administrative oracle view; the original policy observation schema is unchanged.
+        m=WorkerMap(self.cfg.width,self.cfg.height,'oracle')
+        m.ingest(self.environment_map.oracle(self,rid))
+        return m.snapshot()
+
+    def _valid_destination(self,r,target,o):
+        if not isinstance(target,str):return False
+        if target==WAIT:return True
+        if target==HOME:return o.home_distance is not None
+        if self.worker_maps and parse_waypoint(target) is not None:
+            return any(q['id']==target for q in o.spatial['frontiers'])
+        return target in o.distances and r.stock>0
+
+    def _frontier(self,r,o=None):
+        o=self.observation(r.id) if o is None else o
+        return next((q['id'] for q in (o.spatial or {}).get('frontiers',())),WAIT)
+
+    def _local_service_ready(self,r,release):
+        """Only verify physical contact when a worker reaches its believed goal."""
+        if r.target is None:return False
+        m=self.worker_maps[r.id]
+        if r.pos not in m.target_goals(r.target,self.cfg.profile):return False
+        if parse_waypoint(r.target) is not None:
+            self._event('waypoint_reached',robot=r.id,target=r.target);release(r);return False
+        if r.pos not in self.goals.get(r.target,()):
+            self._event('service_reject',robot=r.id,reason='contact_unavailable')
+            if hasattr(self,'busy'):self.busy.pop(r.id,None)
+            release(r);return False
+        return True
+
+    def _local_move(self,order,serviced,release,planner=None):
+        """Plan only on each belief map; true occupancy is a rejection gate."""
+        self._sense()
+        occupied={r.pos for r in self.robots.values()}
+        claimed=set()
+        for rid in order:
+            r=self.robots[rid]
+            if rid in serviced or r.target is None:continue
+            m=self.worker_maps[rid]
+            if r.target not in (HOME,WAIT) and parse_waypoint(r.target) is None:
+                s=m.sites.get(r.target)
+                if s is None or (s.observed_tick==self.tick and s.count==0):
+                    self._event('intent_cancel',robot=rid,target=r.target,reason='observed_target_unavailable')
+                    if hasattr(self,'busy'):self.busy.pop(rid,None)
+                    release(r);continue
+            goals=m.target_goals(r.target,self.cfg.profile)
+            if r.pos in goals:continue
+            grid=m.grid()
+            path=(grid.path(r.pos,goals) if planner is None else planner(grid,r.pos,goals,set()))
+            if path:
+                q=path[0]
+                # Do not reveal obstacle identity or location beyond the attempted cell;
+                # no alternate route is calculated from the truth.
+                if q not in claimed and q not in occupied and q in self.grid.neighbors(r.pos):
+                    r.pos=q;claimed.add(q);r.distance+=1;r.blocked=0
+                    self._event('move',robot=rid,pos=q);continue
+                self._event('motion_reject',robot=rid,cell=q,reason='execution_constraint')
+            else:self._event('belief_path_unavailable',robot=rid,target=r.target)
+            r.blocked+=1;self.conflicts+=1
+            if r.blocked>=self.cfg.block_limit:
+                self._event('release',robot=rid,target=r.target)
+                if hasattr(self,'busy'):self.busy.pop(rid,None)
+                release(r)
+
+    def _release_local_legacy(self,r):
+        r.target=None;r.blocked=0
+
     def observations(self):return {r:self.observation(r).as_dict() for r in self.robots}
     def _order(self):
         ids=list(self.robots); shift=self.tick%len(ids); return ids[shift:]+ids[:shift]
@@ -200,8 +296,10 @@ class Engine:
                 target=runtime.choose(rid)
             else:
                 target=actions.get(rid,WAIT) if self.cfg.policy=='external' else self.policies[rid].choose(o)
+                if self.worker_maps and self.cfg.policy!='external' and (target==WAIT or not self._valid_destination(r,target,o)):
+                    target=self._frontier(r,o)
                 if runtime is not None:runtime.record_native(rid,target)
-            if not isinstance(target,str) or (target not in (HOME,WAIT) and (target not in o.distances or r.stock==0)) or (target==HOME and o.home_distance is None):
+            if not self._valid_destination(r,target,o):
                 self.invalid+=1;self._event('invalid',robot=rid,reason='invalid destination');target=WAIT
             if target!=WAIT:
                 r.target=target; self._event('intent',robot=rid,target=target)
@@ -212,7 +310,9 @@ class Engine:
         serviced=set()
         for rid in order:
             r=self.robots[rid]
-            if r.target is None or r.pos not in self.goals[r.target]:continue
+            if self.worker_maps:
+                if not self._local_service_ready(r,self._release_local_legacy):continue
+            elif r.target is None or r.pos not in self.goals[r.target]:continue
             target=r.target
             if target==HOME:
                 self._record_supply(r.pos,r.capacity-r.stock,visit=True);r.stock=r.capacity;r.delivered_trip=0;r.refills+=1;self._event('refill',robot=rid,stock=r.stock)
@@ -227,7 +327,8 @@ class Engine:
         # Refresh after transfers so that departed/fulfilled demand observations are not stale.
         self._sense()
         progress=set()
-        for _ in range(self.cfg.speed):
+        if self.worker_maps:self._local_move(order,serviced,self._release_local_legacy)
+        for _ in range(0 if self.worker_maps else self.cfg.speed):
             occupied={r.pos for r in self.robots.values()};proposals={}
             for rid in order:
                 r=self.robots[rid]
@@ -243,7 +344,7 @@ class Engine:
                     self.conflicts+=1;self._event('conflict',robot=rid,cell=p);continue
                 claimed.add(p);r.pos=p;r.distance+=1;progress.add(rid);self._event('move',robot=rid,pos=p)
         for rid,r in self.robots.items():
-            if r.target is None:continue
+            if self.worker_maps or r.target is None:continue
             if rid in progress or r.pos in self.goals[r.target]:r.blocked=0
             else:r.blocked+=1
             if r.blocked>=self.cfg.block_limit:
@@ -262,7 +363,12 @@ class Engine:
         assert self.served==sum(r.served for r in self.robots.values())
         if self.cfg.profile=='b0':assert all(len(s.queue)<=1 and (not s.queue or s.volume==0) for s in self.sites.values())
     def metrics(self):
-        return {'profile':self.cfg.profile,'policy':self.cfg.policy,'seed':self.cfg.seed,'tick':self.tick,'sim_seconds':self.tick*self.cfg.dt,'generated':self.generated,'served':self.served,'pending':self.generated-self.served,'served_fraction':self.served/self.generated if self.generated else None,'backlog_item_seconds':self.wait_ticks*self.cfg.dt,'mean_completed_wait_seconds':self.total_wait_completed*self.cfg.dt/self.served if self.served else None,'distance_cells':sum(r.distance for r in self.robots.values()),'refills':sum(r.refills for r in self.robots.values()),'blocked_or_conflict_events':self.conflicts,'invalid':self.invalid,'kitchen_count':len(self.kitchens),'kitchen_layout':json.dumps([asdict(k) for k in self.kitchens.values()],separators=(',',':'))}
+        result={'profile':self.cfg.profile,'policy':self.cfg.policy,'seed':self.cfg.seed,'tick':self.tick,'sim_seconds':self.tick*self.cfg.dt,'generated':self.generated,'served':self.served,'pending':self.generated-self.served,'served_fraction':self.served/self.generated if self.generated else None,'backlog_item_seconds':self.wait_ticks*self.cfg.dt,'mean_completed_wait_seconds':self.total_wait_completed*self.cfg.dt/self.served if self.served else None,'distance_cells':sum(r.distance for r in self.robots.values()),'refills':sum(r.refills for r in self.robots.values()),'blocked_or_conflict_events':self.conflicts,'invalid':self.invalid,'kitchen_count':len(self.kitchens),'kitchen_layout':json.dumps([asdict(k) for k in self.kitchens.values()],separators=(',',':'))}
+        if self.worker_maps:
+            result.update(map_mode=self.cfg.map_mode,map_radius=self.cfg.map_radius,
+                          mean_known_fraction=sum(len(m.static)/(m.width*m.height) for m in self.worker_maps.values())/len(self.worker_maps),
+                          mean_observed_fraction=sum(len(m.observed)/(m.width*m.height) for m in self.worker_maps.values())/len(self.worker_maps))
+        return result
     def state(self):
         return {'tick':self.tick,'config':self.cfg.to_dict(),'station':self.station,'kitchen':sorted(self.kitchen),'kitchens':self.kitchen_statuses(),'tables':sorted(self.tables),'sites':[{'id':s.id,'pos':s.pos,'rate':s.rate,'pending':len(s.queue),'volume':s.volume} for s in self.sites.values()],'robots':[asdict(r) for r in self.robots.values()],'metrics':self.metrics()}
     def text(self):

@@ -72,6 +72,8 @@ class Config:
     kitchen_height: int = 1
     # None preserves the original single centered kitchen and its legacy dimensions.
     kitchens: tuple[KitchenSpec, ...] | None = None
+    map_mode: str = 'oracle'  # oracle, known_static, local, mapping
+    map_radius: int = 4       # Manhattan sensor radius in cells
 
     @property
     def kitchen_specs(self):
@@ -85,6 +87,10 @@ class Config:
         if self.profile not in ('bl','b0'): raise ValueError('profile must be bl or b0')
         if self.policy not in ('random','gr','gric','nearest','sweep','external'): raise ValueError('unknown policy')
         if self.observation not in ('global','local_sync','local'): raise ValueError('unknown observation')
+        if self.map_mode not in ('oracle','known_static','local','mapping'):raise ValueError('unknown map mode')
+        if type(self.map_radius) is not int or self.map_radius<1:raise ValueError('map_radius must be a positive integer')
+        if self.map_mode!='oracle' and (self.observation!='local' or self.speed!=1):
+            raise ValueError('non-oracle maps require local observation and one cell/tick')
         for name in ('width','height','robots','capacity','steps','stride','speed','guests','block_limit','radius','seed','table_count','table_width','table_height','kitchen_width','kitchen_height'):
             v=getattr(self,name)
             if type(v) is not int or v < (0 if name in ('radius','seed') else 1): raise ValueError(f'invalid {name}')
@@ -164,7 +170,11 @@ class Observation:
     home_distance: int | None
     speed: int
     profile: str
-    def as_dict(self): return asdict(self)
+    spatial: dict | None = None
+    def as_dict(self):
+        result=asdict(self)
+        if self.spatial is None:result.pop('spatial')  # preserve reference observation schema
+        return result
 
 class Grid:
     def __init__(self,w,h,blocked=()): self.w=w; self.h=h; self.blocked=frozenset(blocked)

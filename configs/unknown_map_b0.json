@@ -1,0 +1,13 @@
+{
+  "profile": "b0",
+  "robots": 3,
+  "guests": 12,
+  "capacity": 3,
+  "steps": 120,
+  "dt": 0.5,
+  "drink_time": 20,
+  "observation": "local",
+  "map_mode": "mapping",
+  "map_radius": 3,
+  "policy": "nearest"
+}

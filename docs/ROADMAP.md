@@ -36,3 +36,14 @@ See [WORKER_MODEL.md](WORKER_MODEL.md).
 - [x] Add executable CPU notebook audit, parameter overrides, expected rejection tests, output invariants and distinct run directories.
 - [ ] Inspect CI results; fix any failures before claiming successful validation.
 - [ ] Test Colab browser/Drive integration and actual GPU models separately.
+
+## Spatial information and navigation
+
+- [x] Separate EnvironmentMap and individual WorkerMap; local range packets, known-static/instantaneous/accumulated modes, semantic discovery and frontier waypoint actions.
+- [x] Belief-only path/distance calculation and true next-step/contact rejection; preserve oracle reference behavior and reject unsupported global protocols.
+- [x] Spatial getters, SQLite actor snapshots, Notebook 10 and switches in 01/06/09.
+- [ ] D* Lite, Bug, RRT, direct-action and predictive navigation with the same map boundary.
+- [ ] Map sharing/fusion, independent sensor channels, occlusion/noise, pose estimation and unknown bounds.
+- [ ] Restricted-map token/auction/MAPF protocols and exploration-aware coordination.
+
+See [SPATIAL_MODEL.md](SPATIAL_MODEL.md).

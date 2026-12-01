@@ -32,6 +32,8 @@ def make_server(session,port=8765):
                 if p==["metrics"]:return self.send_json(session.metrics())
                 if p==["events"]:return self.send_json(e.last_events)
                 if len(p)==2 and p[0]=="observations":return self.send_json(e.observation(p[1]).as_dict())
+                if p==["map","environment"]:return self.send_json(session.get_environment_map())
+                if len(p)==3 and p[0]=="workers" and p[2]=="map":return self.send_json(session.get_worker_map(p[1]))
                 if p==["workers"]:return self.send_json(session.get_worker_models())
                 if len(p)==2 and p[0]=="workers":return self.send_json(session.get_worker_models(p[1]))
                 if len(p)==3 and p[0]=="workers" and p[2]=="decisions":

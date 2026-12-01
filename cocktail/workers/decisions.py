@@ -71,8 +71,10 @@ def _nearest(context):
     if HOME in context.allowed_actions and context.resource["own"].get("stock",0)==0:
         return DecisionProposal(HOME)
     ds=context.observation.get("distances",{})
-    targets=[a for a in context.allowed_actions if a not in (WAIT,HOME)]
-    return DecisionProposal(min(targets,key=lambda a:(ds[a],a)) if targets else WAIT)
+    targets=[a for a in context.allowed_actions if a in ds]
+    if targets:return DecisionProposal(min(targets,key=lambda a:(ds[a],a)))
+    frontiers=[q for q in (context.observation.get("spatial") or {}).get("frontiers",[]) if q["id"] in context.allowed_actions]
+    return DecisionProposal(frontiers[0]["id"] if frontiers else WAIT)
 
 
 def _greedy_coordinator(context):
@@ -87,7 +89,8 @@ def _greedy_coordinator(context):
         ds=report["observation"].get("distances",{})
         stock=report["resource"]["own"].get("stock",0)
         candidates=[a for a in actions if a not in (HOME,WAIT) and a not in claimed and a in ds]
-        target=HOME if not stock and HOME in actions else (min(candidates,key=lambda a:(ds[a],a)) if candidates else WAIT)
+        frontiers=[q for q in (report["observation"].get("spatial") or {}).get("frontiers",[]) if q["id"] in actions and q["id"] not in claimed]
+        target=HOME if not stock and HOME in actions else (min(candidates,key=lambda a:(ds[a],a)) if candidates else (frontiers[0]["id"] if frontiers else WAIT))
         if target not in (HOME,WAIT):claimed.add(target)
         commands.append(Command(wid,target))
     return DecisionProposal(commands=tuple(commands))

@@ -53,3 +53,7 @@ See [Kitchen and object status API](docs/OBJECT_STATUS_API.md) and [challenge ca
 [Worker Model](docs/WORKER_MODEL.md) separates physical embodiment, roles, capabilities, authority, observed demand/resources, communication and decisions. SimulationSession supports command-driven, algorithm-driven and injected LLM decisions with optional nonphysical coordinators and independent SQLite actor audits. Existing seven algorithms remain native reference adapters. See Notebook 09.
 
 Notebook parameter execution audit: [workflow](https://github.com/yagu1/cocktail-party-benchmark/actions/workflows/notebook-audit.yml), [instructions](Notebooks/README.md). CPU audit and real Colab/GPU validation are distinguished.
+
+## Known and unknown maps
+
+[Spatial model](docs/SPATIAL_MODEL.md) separates EnvironmentMap from each WorkerMap. Default oracle preserves the reference implementation; known_static, local and mapping modes use local sensor data and belief-based route planning, with frontier waypoints. See Notebook 10 for side-by-side replay. Restricted-map reservation/auction protocols and SLAM are planned.

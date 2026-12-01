@@ -10,6 +10,7 @@ from .auction import coordinate
 class AuctionNormalized(Normalized):
     def __init__(self,cfg,policy,timing=Timing(),max_rounds=64):
         if policy not in ('cbaa_adapt','acalm_adapt'):raise ValueError(policy)
+        if cfg.map_mode!='oracle':raise ValueError('auction reference currently requires oracle maps')
         super().__init__(cfg,'nearest',timing)
         self.variant=policy
         self.max_rounds=max_rounds

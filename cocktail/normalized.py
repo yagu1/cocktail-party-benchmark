@@ -38,7 +38,8 @@ class Normalized(Engine):
     def __init__(self,cfg,policy,timing=Timing()):
         super().__init__(replace(cfg,policy='gric'))
         if policy not in ('gr','gric','nearest','token','token_swap'): raise ValueError(policy)
-        if cfg.speed!=1 or cfg.observation!='global': raise ValueError('matched pilot requires one cell/tick and global observations')
+        if cfg.speed!=1 or (cfg.map_mode=='oracle' and cfg.observation!='global'): raise ValueError('matched oracle pilot requires one cell/tick and global observations')
+        if cfg.map_mode!='oracle' and policy not in ('gr','gric','nearest'):raise ValueError('non-oracle maps support nearest/gr/gric only')
         self.variant=policy; self.timing=timing
         self.busy={}; self.token={}; self.swaps=0; self.token_updates=0
         for r in self.robots.values(): r.stock=0; r.delivered_trip=r.capacity
@@ -61,17 +62,22 @@ class Normalized(Engine):
     def _set(self,r,target):
         if target!=WAIT:
             r.target=target; self._event('intent',robot=r.id,target=target,owner='local_agent')
-            for repo in self.peer_records.values(): repo[r.id]=self._peer(r)
+            if not self.worker_maps:
+                for repo in self.peer_records.values(): repo[r.id]=self._peer(r)
     def _rate(self,r):
-        if not r.stock:return HOME
+        if not r.stock:
+            if self.worker_maps:
+                o=self.observation(r.id)
+                return HOME if o.home_distance is not None else self._frontier(r,o)
+            return HOME
         o=self.observation(r.id); dt=self.cfg.dt; tm=self.timing; y=r.delivered_trip
         best=HOME if y and o.home_distance else WAIT
         bestv=y/(o.home_distance*dt+y*tm.load_s) if best==HOME else 0.
         if self.variant=='nearest':
             sites=[s for s in o.sites if s.count>0 and s.id in o.distances]
-            return min(sites,key=lambda s:(o.distances[s.id],s.id)).id if sites else WAIT
+            return min(sites,key=lambda s:(o.distances[s.id],s.id)).id if sites else (self._frontier(r,o) if self.worker_maps else WAIT)
         for s in o.sites:
-            if s.id not in o.distances:continue
+            if s.id not in o.distances or s.id not in o.home_distances:continue
             trip=o.distances[s.id]*dt
             expected=max(0,s.estimate+s.rate_est*trip-sum(p.stock for p in o.peers if p.id!=r.id and p.target==s.id))
             if expected<=0:continue
@@ -80,7 +86,7 @@ class Normalized(Engine):
             cost=trip+o.home_distances[s.id]*dt+delivered*tm.serve_s+(y+delivered)*tm.load_s
             score=units/max(dt,cost)
             if score>bestv+1e-12:best,bestv=s.id,score
-        return best
+        return self._frontier(r,o) if self.worker_maps and best==WAIT else best
     def _reserve(self,r,s):
         self.token[s]=r.id; self.token_updates+=1
         self._event('token_commit',site=s,robot=r.id,owner='shared_token'); self._set(r,s)
@@ -88,7 +94,8 @@ class Normalized(Engine):
         if self.token.get(r.target)==r.id:
             del self.token[r.target]; self.token_updates+=1
         r.target=None; r.blocked=0
-        for repo in self.peer_records.values():repo[r.id]=self._peer(r)
+        if not self.worker_maps:
+            for repo in self.peer_records.values():repo[r.id]=self._peer(r)
     def _token_decide(self,r):
         if not r.stock:self._set(r,HOME);return
         o=self.observation(r.id)
@@ -102,6 +109,7 @@ class Normalized(Engine):
                 self._release(peer);self._reserve(r,s.id);self.swaps+=1
                 self._event('handover',site=s.id,old=owner,new=r.id);return
     def _move(self,order,serviced):
+        if self.worker_maps:return self._local_move(order,serviced,self._release,astar)
         self._sense();occupied={r.pos for r in self.robots.values()};claimed=set()
         for rid in order:
             r=self.robots[rid]
@@ -114,6 +122,7 @@ class Normalized(Engine):
                 r.blocked+=1;self.conflicts+=1
                 if r.blocked>=self.cfg.block_limit:self._release(r)
     def _at_service(self,r):
+        if self.worker_maps:return self._local_service_ready(r,self._release)
         return r.target is not None and r.pos in self.goals[r.target]
     def step(self,actions=None):
         if self.tick>=self.cfg.steps:return self.metrics()
@@ -130,10 +139,8 @@ class Normalized(Engine):
                     # The observation/action model is not the execution gate.
                     # Check the live route and stock again before setting an intent.
                     o=self.observation(rid)
-                    if target not in (HOME,WAIT) and (target not in o.distances or not r.stock):
+                    if not self._valid_destination(r,target,o):
                         self.invalid+=1;self._event('invalid',robot=rid,reason='invalid worker destination');target=WAIT
-                    if target==HOME and o.home_distance is None:
-                        self.invalid+=1;self._event('invalid',robot=rid,reason='unreachable kitchen');target=WAIT
                     self._set(r,target)
                 else:
                     if self.variant.startswith('token'):self._token_decide(r)

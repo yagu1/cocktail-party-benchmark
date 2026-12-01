@@ -27,6 +27,7 @@ def conflicts(paths):
 
 class ReservedMixin:
     def __init__(self,cfg,policy,timing=Timing(),horizon=84):
+        if cfg.map_mode!='oracle':raise ValueError('space-time reservations currently require oracle maps')
         super().__init__(cfg,policy,timing)
         self.resgrid=GridWorld(cfg.width,cfg.height,self.grid.blocked)
         self.horizon=horizon
