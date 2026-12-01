@@ -18,6 +18,8 @@ LAYOUT=json.dumps([dict(id="BarA",x=1,y=1,width=2,height=2),dict(id="BarB",x=17,
 # Kitchen IDs must begin with K.
 LAYOUT=LAYOUT.replace("BarA","KA").replace("BarB","KB")
 CASES={
+ "ablation_all":("11",dict(seconds=20,seed_count=1,robots=3),None),
+ "ablation_changed":("11",dict(seconds=10,seed_count=2,robots=2,peer_radius=0,policies_json='["nearest","gric"]',cases_json='["I0","I1-stock","I1-local"]',planners_json='["astar","upstream_st_astar"]'),None),
  "spatial_mapping":("10",dict(seconds=12,map_mode="mapping",robots=2,map_radius=2),None),
  "spatial_local":("10",dict(seconds=10,map_mode="local",profile="bl",robots=1,map_radius=2),None),
  "spatial_known":("10",dict(seconds=10,map_mode="known_static",profile="b0",robots=2),None),
@@ -52,7 +54,7 @@ CASES={
 }
 GROUPS={
  "setup-interactive":["spatial_mapping","spatial_local","spatial_known","spatial_oracle","setup","interactive_default","interactive_changed","interactive_stationary","interactive_bad_layout"],
- "baseline":["baseline_default","baseline_both","baseline_subset"],
+ "baseline":["baseline_default","baseline_both","baseline_subset","ablation_all","ablation_changed"],
  "scale":["scale_default","scale_changed"],
  "data":["drinks_empty","drinks_csv","observations_default","observations_local","analysis_default","analysis_csv"],
  "objects":["objects_default","objects_bl","objects_b0","objects_invalid"],
@@ -155,6 +157,10 @@ def execute(name):
             assert len(kitchens)==len(ns["cfg"].kitchen_specs)
             if ns["move_kitchen"]:assert next(k for k in kitchens if k["id"]==ns["kitchen_id"])["x"]==ns["new_x"]
             if ns["persist_sqlite"]:assert list((run/"status").rglob("*.sqlite3"))
+        if prefix=="11":
+            assert ns["audit"]["expected"]==ns["audit"]["completed"] and ns["audit"]["failed"]==0
+            assert ns["audit"]["audit_failures"]==0 and ns["audit"]["bl_arrivals_matched"] is True
+            assert (run/"ablation"/"paired.csv").is_file()
         if prefix=="10":
             assert len(ns["frames"])>=2 and ns["frames"][-1]["tick"]==ns["cfg"].steps
             first=ns["frames"][0]["workers"][ns["ids"][0]]

@@ -57,3 +57,7 @@ Notebook parameter execution audit: [workflow](https://github.com/yagu1/cocktail
 ## Known and unknown maps
 
 [Spatial model](docs/SPATIAL_MODEL.md) separates EnvironmentMap from each WorkerMap. Default oracle preserves the reference implementation; known_static, local and mapping modes use local sensor data and belief-based route planning, with frontier waypoints. See Notebook 10 for side-by-side replay. Restricted-map reservation/auction protocols and SLAM are planned.
+
+## Information ablation
+
+[Information ablation](docs/INFORMATION_ABLATION.md) adds independent task-selection peer telemetry switches, a matched B-L experiment runner (`python -m cocktail.ablation`), and Notebook 11. I1 preserves the native coordination/trajectory protocols; it is not an unknown-map comparison.

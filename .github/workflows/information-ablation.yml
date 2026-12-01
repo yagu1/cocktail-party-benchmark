@@ -1,0 +1,28 @@
+name: I1 information ablation pilot
+on:
+  push:
+    paths:
+      - "cocktail/**"
+      - "tests/test_information.py"
+      - ".github/workflows/information-ablation.yml"
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e .
+      - name: Matched B-L pilot, seven policies and six information cases
+        run: python -m cocktail.ablation --seconds 120 --robots 3 --capacity 3 --seed-count 3 --out /tmp/i1-pilot
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: i1-pilot
+          path: /tmp/i1-pilot/

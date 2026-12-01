@@ -6,6 +6,7 @@ from .model import Config, Grid, Site, Robot, Peer, Observation, poisson
 from .memory import Memory
 from .policies import Policy, HOME, WAIT
 from .spatial import EnvironmentMap, WorkerMap, parse_waypoint
+from .information import mask_peers
 
 class Engine:
     def __init__(self,cfg:Config):
@@ -198,7 +199,7 @@ class Engine:
             return self.worker_maps[rid].observation(r,self.cfg.profile,self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.speed)
         dist,_=self.grid.paths(r.pos)
         ds={k:min(dist[p] for p in ps if p in dist) for k,ps in self.goals.items() if any(p in dist for p in ps)}
-        return Observation(self.tick,self._peer(r),r.capacity,r.delivered_trip,r.last_site,self.memories[rid].views(self.sites.values(),self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.profile),tuple(self.peer_records[rid].values()),{k:v for k,v in ds.items() if k!=HOME},self.home_distances.copy(),ds.get(HOME),self.cfg.speed,self.cfg.profile)
+        return Observation(self.tick,self._peer(r),r.capacity,r.delivered_trip,r.last_site,self.memories[rid].views(self.sites.values(),self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.profile),mask_peers(self.peer_records[rid].values(),self._peer(r),self.cfg.information),{k:v for k,v in ds.items() if k!=HOME},self.home_distances.copy(),ds.get(HOME),self.cfg.speed,self.cfg.profile)
     def get_environment_map(self):
         return self.environment_map.snapshot(self)
 
@@ -364,6 +365,8 @@ class Engine:
         if self.cfg.profile=='b0':assert all(len(s.queue)<=1 and (not s.queue or s.volume==0) for s in self.sites.values())
     def metrics(self):
         result={'profile':self.cfg.profile,'policy':self.cfg.policy,'seed':self.cfg.seed,'tick':self.tick,'sim_seconds':self.tick*self.cfg.dt,'generated':self.generated,'served':self.served,'pending':self.generated-self.served,'served_fraction':self.served/self.generated if self.generated else None,'backlog_item_seconds':self.wait_ticks*self.cfg.dt,'mean_completed_wait_seconds':self.total_wait_completed*self.cfg.dt/self.served if self.served else None,'distance_cells':sum(r.distance for r in self.robots.values()),'refills':sum(r.refills for r in self.robots.values()),'blocked_or_conflict_events':self.conflicts,'invalid':self.invalid,'kitchen_count':len(self.kitchens),'kitchen_layout':json.dumps([asdict(k) for k in self.kitchens.values()],separators=(',',':'))}
+        if self.cfg.information.restricted:
+            result.update(information_scope='task_selection_peer_telemetry',**self.cfg.information.to_dict())
         if self.worker_maps:
             result.update(map_mode=self.cfg.map_mode,map_radius=self.cfg.map_radius,
                           mean_known_fraction=sum(len(m.static)/(m.width*m.height) for m in self.worker_maps.values())/len(self.worker_maps),

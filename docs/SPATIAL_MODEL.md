@@ -75,3 +75,5 @@ Notebook 10 replays the true map and a selected worker map side by side. Noteboo
 - D* Lite, Bug, local RRT, direct action generation and predictive world models using the same WorkerMap interface.
 - Dedicated frontier assignment, exploration utility, map-aware task selection and replanning triggers.
 - Restricted MAPF/token/auction variants, no hidden global occupancy/ownership.
+
+The independent I1 peer telemetry experiment is currently restricted to oracle/global-demand conditions. It cannot yet be combined with the joint non-oracle sensing modes; see [INFORMATION_ABLATION.md](INFORMATION_ABLATION.md).

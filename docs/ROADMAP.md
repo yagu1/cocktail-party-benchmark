@@ -47,3 +47,11 @@ See [WORKER_MODEL.md](WORKER_MODEL.md).
 - [ ] Restricted-map token/auction/MAPF protocols and exploration-aware coordination.
 
 See [SPATIAL_MODEL.md](SPATIAL_MODEL.md).
+
+## Information ablation series
+
+- [x] I0/I1: independent peer telemetry switches, code dependency audit, paired B-L runner and Notebook 11.
+- [ ] I2 demand status; I3 demand location; separate from spatial knowledge.
+- [ ] I4 dynamic occupancy and I5 static map; compare matched navigation assumptions.
+- [ ] I6 communication; I7 commitment mechanisms with explicit N/A conditions.
+- [ ] Compare conventional and LLM compensation under the same information/action budgets.

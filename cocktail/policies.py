@@ -2,6 +2,7 @@
 GR/GRIC are adaptations of Liemhetcharat et al. (2015), Algorithms 1/3.
 """
 from math import ceil
+from .information import earmarked_units
 
 HOME='HOME'
 WAIT='WAIT'
@@ -34,7 +35,7 @@ class Policy:
         for s in reachable:
             travel=ceil(o.distances[s.id]/o.speed)
             # Earmark all observed teammates' remaining inventory en route to this site.
-            earmarked=sum(p.stock for p in o.peers if p.id!=o.robot.id and p.target==s.id)
+            earmarked=earmarked_units(o.peers,o.robot.id,s.id)
             expected=max(0.,s.estimate+s.rate_est*self.dt*travel-earmarked)
             if expected<=0: continue
             # Grid adaptation counts one service tick and one refill tick in the loop.

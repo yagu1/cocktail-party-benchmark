@@ -2,6 +2,7 @@ from dataclasses import dataclass, asdict
 from collections import deque
 from pathlib import Path
 import json, math, random, re
+from .information import InformationConfig
 
 Pos = tuple[int, int]
 
@@ -74,6 +75,7 @@ class Config:
     kitchens: tuple[KitchenSpec, ...] | None = None
     map_mode: str = 'oracle'  # oracle, known_static, local, mapping
     map_radius: int = 4       # Manhattan sensor radius in cells
+    information: InformationConfig = InformationConfig()
 
     @property
     def kitchen_specs(self):
@@ -84,6 +86,10 @@ class Config:
                             self.kitchen_width,self.kitchen_height),)
 
     def __post_init__(self):
+        if isinstance(self.information,dict):object.__setattr__(self,'information',InformationConfig(**self.information))
+        if not isinstance(self.information,InformationConfig):raise ValueError('information must be InformationConfig or a dictionary')
+        if self.information.restricted and (self.map_mode!='oracle' or self.observation!='global'):
+            raise ValueError('I1 peer ablation requires oracle map and global demand observation; do not mix coupled spatial modes yet')
         if self.profile not in ('bl','b0'): raise ValueError('profile must be bl or b0')
         if self.policy not in ('random','gr','gric','nearest','sweep','external'): raise ValueError('unknown policy')
         if self.observation not in ('global','local_sync','local'): raise ValueError('unknown observation')
@@ -152,9 +158,10 @@ class SiteView:
 @dataclass(frozen=True)
 class Peer:
     id: str
-    pos: Pos
-    stock: int
+    pos: Pos | None
+    stock: int | None
     target: str | None
+    known_fields: tuple[str,...] | None = None  # None denotes original unmasked record
 
 @dataclass(frozen=True)
 class Observation:
@@ -174,6 +181,8 @@ class Observation:
     def as_dict(self):
         result=asdict(self)
         if self.spatial is None:result.pop('spatial')  # preserve reference observation schema
+        for peer in (result['robot'],*result['peers']):
+            if peer['known_fields'] is None:peer.pop('known_fields')
         return result
 
 class Grid:

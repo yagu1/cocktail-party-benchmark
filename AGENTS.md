@@ -9,3 +9,5 @@ New scenario features must be opt-in and preserve B-L/B0/B0-mobile defaults. Use
 WorkerModel is a composition, not a subclass of physical Robot. Keep capability, role, authority, observed knowledge and decision mechanism independent. Preserve native reference protocols; new callbacks receive detached actor-local contexts only. Do not provide ground truth to coordinator/LLM by default. Distinguish mock backend tests from actual inference and audit all rejected proposals. See docs/WORKER_MODEL.md.
 
 Never use EnvironmentMap or true Grid to compute a restricted worker's path, reachability, distances or target location. Use WorkerMap and scoped packets; truth is only the physical execution gate. Preserve oracle regression behavior. Unsupported protocols must fail explicitly. See docs/SPATIAL_MODEL.md.
+
+Information ablation must preserve a matched I0 and distinguish task telemetry from commitment/protocol and execution information. Mask unknown fields as null with known_fields; do not silently substitute an algorithm or conflate missing data with zero. See docs/INFORMATION_ABLATION.md.

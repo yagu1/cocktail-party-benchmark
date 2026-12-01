@@ -8,6 +8,7 @@ import argparse, csv
 from .engine import Engine
 from .model import Config, kitchen_args, parse_kitchens
 from .policies import HOME, WAIT
+from .information import earmarked_units
 
 @dataclass(frozen=True)
 class Timing:
@@ -79,7 +80,7 @@ class Normalized(Engine):
         for s in o.sites:
             if s.id not in o.distances or s.id not in o.home_distances:continue
             trip=o.distances[s.id]*dt
-            expected=max(0,s.estimate+s.rate_est*trip-sum(p.stock for p in o.peers if p.id!=r.id and p.target==s.id))
+            expected=max(0,s.estimate+s.rate_est*trip-earmarked_units(o.peers,r.id,s.id))
             if expected<=0:continue
             delivered=min(r.stock,expected)
             units=y+expected if self.variant=='gric' else y+delivered

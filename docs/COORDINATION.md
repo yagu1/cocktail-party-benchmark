@@ -7,3 +7,7 @@
 - A* and the common space-time A* adapter are separate from allocation. See THIRD_PARTY_NOTICES.md.
 
 Comparison must distinguish utility, information, communication, commitment, planner, physical capacity, and demand. Do not claim one method is better from an unmatched single-seed comparison.
+
+## Information ablation
+
+See [INFORMATION_ABLATION.md](INFORMATION_ABLATION.md) for the code-level dependency matrix and I0/I1 experiment. Peer telemetry is distinct from token ownership, auction messages and trajectory reservations.
