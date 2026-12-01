@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the repository and the exact Git revision."
+title: "Cocktail Party Benchmark"
+type: software
+authors:
+  - name: "Cocktail Party Benchmark contributors"
+repository-code: "https://github.com/yagu1/cocktail-party-benchmark"
+license: Apache-2.0
+version: "0.1.0.dev0"

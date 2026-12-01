@@ -1,0 +1,1 @@
+{"profile":"bl","policy":"gric","width":20,"height":20,"stride":1,"robots":5,"capacity":10,"speed":4,"steps":1000,"lambda_mean":0.1,"lambda_sd":0.08,"lambda_min":0.01,"lambda_est":0.1,"observation":"local_sync","radius":4,"seed":0}

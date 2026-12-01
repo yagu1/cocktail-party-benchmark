@@ -1,0 +1,5 @@
+# Contributor instructions
+
+Keep this public repository free of private manuscripts, personal information, unpublished experiment data, credentials and unrelated project history. Preserve the Apache-2.0 license and third-party notices. Verify permission before importing any new external implementation.
+
+Maintain reference profiles, distinguish original algorithms from adaptations, and keep observation, decision and execution separate. Tests must capture resource constraints, observation boundaries and reproducibility. Do not invent results or claim tests passed without running them. Record exact revisions and settings; distinguish smoke tests and scientific comparisons. Notebook cells call package code rather than duplicate simulator logic. Update docs/ROADMAP.md as implementation changes.

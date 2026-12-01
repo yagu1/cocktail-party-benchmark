@@ -1,0 +1,187 @@
+"""Authoritative simulation, observation boundary, and common execution."""
+from collections import deque
+from dataclasses import asdict
+import random, math
+from .model import Config, Grid, Site, Robot, Peer, Observation, poisson
+from .memory import Memory
+from .policies import Policy, HOME, WAIT
+
+class Engine:
+    def __init__(self,cfg:Config):
+        self.cfg=cfg; self.tick=0; self.generated=0; self.served=0; self.wait_ticks=0; self.conflicts=0; self.invalid=0
+        self.seq=0; self.events=[]; self.last_events=[]; self.total_wait_completed=0
+        self.arrival_rng=random.Random(cfg.seed+10001); self.layout_rng=random.Random(cfg.seed+20003)
+        self.station=(cfg.width//2,cfg.height//2)
+        kx=self.station[0]-(cfg.kitchen_width-1)//2; ky=self.station[1]-(cfg.kitchen_height-1)//2
+        self.kitchen=frozenset((kx+x,ky+y) for x in range(cfg.kitchen_width) for y in range(cfg.kitchen_height))
+        if any(not (0<=x<cfg.width and 0<=y<cfg.height) for x,y in self.kitchen):raise ValueError('kitchen outside field')
+        tables=set()
+        if cfg.profile=='b0':
+            for x in (cfg.width//4,3*cfg.width//4):
+                for y in ((cfg.height//4,3*cfg.height//4) if cfg.table_count==4 else (cfg.height//6,cfg.height//2-1,3*cfg.height//4)):
+                    part={(x+a,y+b) for a in range(cfg.table_width) for b in range(cfg.table_height)}
+                    if part & tables or part & self.kitchen or any(not (0<=u<cfg.width and 0<=v<cfg.height) for u,v in part):
+                        raise ValueError('table footprint overlaps another table, station, or boundary')
+                    tables.update(part)
+        self.tables=frozenset(tables)
+        self.grid=Grid(cfg.width,cfg.height,tables|self.kitchen)
+        self.home=tuple(self.grid.neighbors(self.station)) if len(self.kitchen)==1 else tuple(sorted({q for p in self.kitchen for q in self.grid.neighbors(p)})); self.sites={}
+        if cfg.profile=='bl':
+            positions=[(x,y) for y in range(0,cfg.height,cfg.stride) for x in range(0,cfg.width,cfg.stride) if (x,y) not in self.grid.blocked]
+        else:
+            candidates=[(x,y) for y in range(1,cfg.height-1) for x in range(1,cfg.width-1) if (x,y) not in self.grid.blocked and (x,y) not in self.home and abs(x-self.station[0])+abs(y-self.station[1])>2]
+            if cfg.guests>len(candidates): raise ValueError('too many guests')
+            positions=self.layout_rng.sample(candidates,cfg.guests)
+        for n,pos in enumerate(positions):
+            name=f'S{n+1:03d}' if cfg.profile=='bl' else f'G{n+1:03d}'
+            rate=max(cfg.lambda_min,self.layout_rng.gauss(cfg.lambda_mean,cfg.lambda_sd)) if cfg.profile=='bl' else 0.
+            volume=self.layout_rng.uniform(.05,1) if cfg.profile=='b0' else 0.
+            self.sites[name]=Site(name,pos,rate,deque(),volume)
+        if not self.sites: raise ValueError('no demand sites')
+        self.guests=frozenset(s.pos for s in self.sites.values()) if cfg.profile=='b0' else frozenset()
+        self.grid=Grid(cfg.width,cfg.height,self.grid.blocked|self.guests)
+        self.home=tuple(self.grid.neighbors(self.station)) if len(self.kitchen)==1 else tuple(sorted({q for p in self.kitchen for q in self.grid.neighbors(p)}))
+        if not self.home: raise ValueError('station inaccessible')
+        self.goals={s.id:tuple(self.grid.neighbors(s.pos)) if cfg.profile=='b0' else (s.pos,) for s in self.sites.values()}
+        self.goals[HOME]=self.home
+        free=[(x,y) for y in range(cfg.height) for x in range(cfg.width) if (x,y) not in self.grid.blocked]
+        # Start at distinct cells near the station, with full payload.
+        free.sort(key=lambda p:(abs(p[0]-self.station[0])+abs(p[1]-self.station[1]),p))
+        if cfg.robots>len(free): raise ValueError('too many robots')
+        self.robots={f'R{i+1:03d}':Robot(f'R{i+1:03d}',free[i],cfg.capacity,cfg.capacity) for i in range(cfg.robots)}
+        self.memories={r:Memory() for r in self.robots}; self.peer_records={r:{} for r in self.robots}
+        self.policies={r:Policy(cfg.policy,random.Random(cfg.seed+30011+i),cfg.dt,cfg.random_visit) for i,r in enumerate(self.robots)}
+        # For static geometry, distances for each possible service cell can be computed once.
+        self.home_map={}
+        for p in self.home:
+            d,_=self.grid.paths(p)
+            for q,v in d.items(): self.home_map[q]=min(v,self.home_map.get(q,v))
+        self.home_distances={k:min(self.home_map[p] for p in ps if p in self.home_map) for k,ps in self.goals.items() if any(p in self.home_map for p in ps)}
+        if any(s not in self.home_distances for s in self.sites): raise ValueError('unreachable demand site in layout')
+        self._sense(); self.check()
+    def close(self):
+        for m in self.memories.values(): m.close()
+    def _event(self,kind,**data):
+        self.last_events.append({'tick':self.tick,'type':kind,**data})
+    def _request(self,s):
+        self.seq+=1; s.queue.append((self.seq,self.tick)); self.generated+=1
+        self._event('request',site=s.id,request=self.seq)
+    def _arrivals(self):
+        c=self.cfg
+        for s in self.sites.values():
+            if c.profile=='bl':
+                for _ in range(poisson(self.arrival_rng,s.rate*c.dt)): self._request(s)
+            else:
+                if s.volume>0:
+                    if self.arrival_rng.random()<c.sip_probability:
+                        s.volume=max(0.,s.volume-c.dt/c.drink_time/c.sip_probability)
+                    if s.volume<=1e-12:
+                        s.volume=0.
+                        if not s.queue:self._request(s)
+    def _peer(self,r):return Peer(r.id,r.pos,r.stock,r.target)
+    def _sense(self):
+        cfg=self.cfg; packets={}
+        for r in self.robots.values():
+            visible=lambda p: cfg.observation=='global' or abs(p[0]-r.pos[0])+abs(p[1]-r.pos[1])<=cfg.radius
+            rows=[(s.id,len(s.queue),self.tick,r.id) for s in self.sites.values() if visible(s.pos)]
+            self.memories[r.id].update(rows); packets[r.id]=rows
+            for other in self.robots.values():
+                if visible(other.pos) or other.id==r.id or cfg.observation=='local_sync':
+                    self.peer_records[r.id][other.id]=self._peer(other)
+        if cfg.observation=='local_sync':
+            rows=[row for packet in packets.values() for row in packet]
+            for m in self.memories.values():m.update(rows)
+        # Local-only mode exposes only currently observed peers (not hidden or stale intentions).
+        if cfg.observation=='local':
+            for r in self.robots.values():
+                self.peer_records[r.id]={o.id:self._peer(o) for o in self.robots.values() if abs(o.pos[0]-r.pos[0])+abs(o.pos[1]-r.pos[1])<=cfg.radius}
+    def observation(self,rid):
+        r=self.robots[rid]; dist,_=self.grid.paths(r.pos)
+        ds={k:min(dist[p] for p in ps if p in dist) for k,ps in self.goals.items() if any(p in dist for p in ps)}
+        return Observation(self.tick,self._peer(r),r.capacity,r.delivered_trip,r.last_site,self.memories[rid].views(self.sites.values(),self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.profile),tuple(self.peer_records[rid].values()),{k:v for k,v in ds.items() if k!=HOME},self.home_distances.copy(),ds.get(HOME),self.cfg.speed,self.cfg.profile)
+    def observations(self):return {r:self.observation(r).as_dict() for r in self.robots}
+    def _order(self):
+        ids=list(self.robots); shift=self.tick%len(ids); return ids[shift:]+ids[:shift]
+    def step(self,actions=None):
+        if self.tick>=self.cfg.steps: return self.metrics()
+        actions={} if actions is None else actions
+        if not isinstance(actions,dict) or any(r not in self.robots for r in actions):raise ValueError('actions must map known robot IDs to destination IDs')
+        self.last_events=[]; self._sense(); order=self._order()
+        # External proposals are taken only for robots with no active destination.
+        for rid in order:
+            r=self.robots[rid]
+            if r.target is not None:
+                if rid in actions:self.invalid+=1;self._event('invalid',robot=rid,reason='active operation')
+                continue
+            o=self.observation(rid); target=actions.get(rid,WAIT) if self.cfg.policy=='external' else self.policies[rid].choose(o)
+            if not isinstance(target,str) or (target not in (HOME,WAIT) and (target not in o.distances or r.stock==0)) or (target==HOME and o.home_distance is None):
+                self.invalid+=1;self._event('invalid',robot=rid,reason='invalid destination');target=WAIT
+            if target!=WAIT:
+                r.target=target; self._event('intent',robot=rid,target=target)
+                # Broadcast the new intent before the next sequential policy choice (explicit approximation).
+                if self.cfg.observation in ('global','local_sync'):
+                    for repo in self.peer_records.values():repo[rid]=self._peer(r)
+        # Transfers take one tick. A visit can fulfill several requests in B-L.
+        serviced=set()
+        for rid in order:
+            r=self.robots[rid]
+            if r.target is None or r.pos not in self.goals[r.target]:continue
+            target=r.target
+            if target==HOME:
+                r.stock=r.capacity;r.delivered_trip=0;r.refills+=1;self._event('refill',robot=rid,stock=r.stock)
+            else:
+                s=self.sites[target]; n=min(r.stock,len(s.queue))
+                for _ in range(n):
+                    qid,start=s.queue.popleft();r.stock-=1;r.delivered_trip+=1;r.served+=1;self.served+=1;self.total_wait_completed+=self.tick-start
+                    self._event('serve',robot=rid,site=target,request=qid,wait_ticks=self.tick-start)
+                if self.cfg.profile=='b0' and n:s.volume=1.
+                r.last_site=target;self._event('visit',robot=rid,site=target,delivered=n)
+            r.target=None;r.blocked=0;serviced.add(rid)
+        # Refresh after transfers so that departed/fulfilled demand observations are not stale.
+        self._sense()
+        progress=set()
+        for _ in range(self.cfg.speed):
+            occupied={r.pos for r in self.robots.values()};proposals={}
+            for rid in order:
+                r=self.robots[rid]
+                if rid in serviced or r.target is None or r.pos in self.goals[r.target]:continue
+                path=self.grid.path(r.pos,self.goals[r.target],occupied-{r.pos})
+                if path:proposals[rid]=path[0]
+                else:self.conflicts+=1;self._event('blocked',robot=rid,target=r.target)
+            claimed=set()
+            for rid in order:
+                if rid not in proposals:continue
+                p=proposals[rid];r=self.robots[rid]
+                if p in claimed or p in occupied:
+                    self.conflicts+=1;self._event('conflict',robot=rid,cell=p);continue
+                claimed.add(p);r.pos=p;r.distance+=1;progress.add(rid);self._event('move',robot=rid,pos=p)
+        for rid,r in self.robots.items():
+            if r.target is None:continue
+            if rid in progress or r.pos in self.goals[r.target]:r.blocked=0
+            else:r.blocked+=1
+            if r.blocked>=self.cfg.block_limit:
+                self._event('release',robot=rid,target=r.target);r.target=None;r.blocked=0
+        self.wait_ticks+=sum(len(s.queue) for s in self.sites.values())
+        self.tick+=1;self._arrivals();self._sense();self.check();self.events.extend(self.last_events)
+        return self.metrics()
+    def check(self):
+        positions=[r.pos for r in self.robots.values()]
+        assert len(set(positions))==len(positions)
+        assert all(p not in self.grid.blocked and 0<=p[0]<self.cfg.width and 0<=p[1]<self.cfg.height for p in positions)
+        assert all(0<=r.stock<=r.capacity and r.delivered_trip==r.capacity-r.stock for r in self.robots.values())
+        ids=[q[0] for s in self.sites.values() for q in s.queue]
+        assert len(ids)==len(set(ids)); assert self.generated==self.served+len(ids)
+        assert self.served==sum(r.served for r in self.robots.values())
+        if self.cfg.profile=='b0':assert all(len(s.queue)<=1 and (not s.queue or s.volume==0) for s in self.sites.values())
+    def metrics(self):
+        return {'profile':self.cfg.profile,'policy':self.cfg.policy,'seed':self.cfg.seed,'tick':self.tick,'sim_seconds':self.tick*self.cfg.dt,'generated':self.generated,'served':self.served,'pending':self.generated-self.served,'served_fraction':self.served/self.generated if self.generated else None,'backlog_item_seconds':self.wait_ticks*self.cfg.dt,'mean_completed_wait_seconds':self.total_wait_completed*self.cfg.dt/self.served if self.served else None,'distance_cells':sum(r.distance for r in self.robots.values()),'refills':sum(r.refills for r in self.robots.values()),'blocked_or_conflict_events':self.conflicts,'invalid':self.invalid}
+    def state(self):
+        return {'tick':self.tick,'config':self.cfg.to_dict(),'station':self.station,'kitchen':sorted(self.kitchen),'tables':sorted(self.tables),'sites':[{'id':s.id,'pos':s.pos,'rate':s.rate,'pending':len(s.queue),'volume':s.volume} for s in self.sites.values()],'robots':[asdict(r) for r in self.robots.values()],'metrics':self.metrics()}
+    def text(self):
+        a=[['.' for _ in range(self.cfg.width)] for _ in range(self.cfg.height)]
+        for x,y in self.tables:a[y][x]='T'
+        for x,y in self.kitchen:a[y][x]='S'
+        for s in self.sites.values():
+            x,y=s.pos;a[y][x]=('!' if s.queue else 'G') if self.cfg.profile=='b0' else (str(min(9,len(s.queue))) if s.queue else ':')
+        for r in self.robots.values():x,y=r.pos;a[y][x]='R'+str(int(r.id[1:]))
+        return '\n'.join(' '.join(f'{v:>3}' for v in row) for row in a)

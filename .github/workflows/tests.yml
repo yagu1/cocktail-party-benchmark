@@ -1,0 +1,31 @@
+name: Benchmark tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -e .
+      - run: python -m unittest discover -s tests -v
+      - run: python -m cocktail.mobile --seconds 30 --guests 20 --robots 3 --policies gric --planners astar --out /tmp/smoke.csv
+      - name: Validate notebook Python syntax
+        run: |
+          python - <<'PY'
+          import ast, json
+          from pathlib import Path
+          for path in Path("Notebooks").glob("*.ipynb"):
+              data = json.loads(path.read_text(encoding="utf-8"))
+              assert data["nbformat"] == 4
+              for cell in data["cells"]:
+                  if cell["cell_type"] == "code":
+                      source = cell["source"]
+                      ast.parse("".join(source) if isinstance(source,list) else source, filename=str(path))
+          PY

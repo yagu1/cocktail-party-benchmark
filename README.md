@@ -1,2 +1,45 @@
-# cocktail-party-benchmark
-Multi-robot Collaboration Simulator
+# Cocktail Party Benchmark
+
+A discrete-time, grid-based benchmark for continuous multi-robot service in dynamic human environments. The cocktail party is the initial scenario: guests drink, converse, move, request refills and may seek self-service; robots deliver drinks, replenish and coordinate under finite carrying capacity.
+
+**Status:** research prototype (0.1.0.dev0). The mobile engine currently supports a single beverage and global observations; the legacy fixed-guest engine supports local and shared observations. Multiple beverage types, collection, network delay/loss and mobile-engine LLM integration are future work. No claims of real-world human behavior fidelity, collision-safety certification, optimality or original-algorithm reproduction.
+
+## Install and run
+
+Python 3.10+; the simulator itself uses only the standard library.
+
+```bash
+git clone https://github.com/yagu1/cocktail-party-benchmark.git
+cd cocktail-party-benchmark
+python -m pip install -e .
+python -m unittest discover -s tests -v
+python -m cocktail.mobile --seconds 30 --guests 20 --robots 3 --policies gric --planners astar --out smoke.csv --trace trace.jsonl
+```
+
+Alternatively install directly from GitHub:
+
+```bash
+python -m pip install git+https://github.com/yagu1/cocktail-party-benchmark.git
+```
+
+Pin a Git commit for reproducible experiments. The command above follows the moving default branch. A trace is supported for a single policy/planner/seed. Run `python -m cocktail.mobile --help` for valid options.
+
+## Notebooks
+
+[Notebook index](Notebooks/README.md). Open directly in Google Colab without a GitHub access token. CPU is sufficient for the simulator; the optional LLM demonstration needs a GPU. Notebook 04 is a CSV inspection/preparation notebook, not a multi-drink simulator.
+
+## Profiles and methods
+
+- B-L: fixed demand locations, external Poisson arrivals, finite payload.
+- B0: fixed guests, continuous consumption and service.
+- B0-mobile: explicit moving guests, conversation graph, self-refill, optional patrol/kitchen waiting.
+- Policies: nearest, gr, gric, token, token_swap, cbaa_adapt, acalm_adapt.
+- Planning: ordinary A* or a common space-time reservation adapter. These are adaptations, not exact reproductions of original GR/GRIC, TP/TPTS or auction algorithms.
+
+See [architecture](docs/ARCHITECTURE.md), [information model](docs/INFORMATION_MODEL.md), [coordination](docs/COORDINATION.md), [roadmap](docs/ROADMAP.md), and [third-party notices](THIRD_PARTY_NOTICES.md).
+
+## License and citation
+
+Apache License 2.0. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Cite the repository and exact revision used; see [CITATION.cff](CITATION.cff). Third-party model weights are not distributed here and have their own terms.
+
+This initial public snapshot contains source, tests, configurations and notebooks, not unpublished research results or private project history. Automated verification is configured; Colab and GPU runtime validation remain to be performed.
