@@ -1,0 +1,26 @@
+{
+  "profile": "b0",
+  "robots": 2,
+  "guests": 8,
+  "capacity": 3,
+  "steps": 120,
+  "dt": 0.5,
+  "drink_time": 15,
+  "observation": "global",
+  "kitchens": [
+    {
+      "id": "K001",
+      "x": 1,
+      "y": 1,
+      "width": 2,
+      "height": 2
+    },
+    {
+      "id": "K002",
+      "x": 17,
+      "y": 17,
+      "width": 2,
+      "height": 2
+    }
+  ]
+}

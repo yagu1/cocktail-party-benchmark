@@ -3,7 +3,7 @@ from dataclasses import replace
 import argparse,csv,json
 from pathlib import Path
 from .normalized import Normalized,Timing,run as baseline_run
-from .model import Config
+from .model import Config, kitchen_args, parse_kitchens
 from .policies import HOME,WAIT
 from .auction import coordinate
 
@@ -52,13 +52,13 @@ def run(cfg,policy,timing=Timing()):
     finally:e.close()
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--out',default='recent.csv');p.add_argument('--seconds',type=int,default=300);p.add_argument('--seeds',type=int,default=3);p.add_argument('--profiles',nargs='+',default=['b0','bl'],choices=['b0','bl']);p.add_argument('--policies',nargs='+',default=['cbaa_adapt','acalm_adapt']);p.add_argument('--workers',type=int,default=1);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--out',default='recent.csv');p.add_argument('--seconds',type=int,default=300);p.add_argument('--seeds',type=int,default=3);p.add_argument('--profiles',nargs='+',default=['b0','bl'],choices=['b0','bl']);p.add_argument('--policies',nargs='+',default=['cbaa_adapt','acalm_adapt']);p.add_argument('--workers',type=int,default=1);kitchen_args(p);a=p.parse_args()
     jobs=[]
     for profile in a.profiles:
         for capacity in (1,5):
             for tau in (120,240):
                 for seed in range(a.seeds):
-                    cfg=Config(profile=profile,robots=3,guests=20,capacity=capacity,drink_time=tau,dt=.5,cell_m=.5,steps=a.seconds*2,seed=seed,observation='global',lambda_mean=20/tau/25,lambda_sd=0,lambda_min=0,lambda_est=20/tau/25,block_limit=16)
+                    cfg=Config(profile=profile,robots=3,guests=20,capacity=capacity,drink_time=tau,dt=.5,cell_m=.5,steps=a.seconds*2,seed=seed,observation='global',lambda_mean=20/tau/25,lambda_sd=0,lambda_min=0,lambda_est=20/tau/25,block_limit=16,kitchens=parse_kitchens(a.kitchen))
                     for policy in a.policies:jobs.append((cfg,policy))
     if a.workers>1:
         from concurrent.futures import ProcessPoolExecutor

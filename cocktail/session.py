@@ -1,0 +1,104 @@
+"""Public administrative facade shared by B-L, B0 and B0-mobile."""
+from dataclasses import replace
+from pathlib import Path
+from uuid import uuid4
+
+from .model import Config
+from .engine import Engine
+from .normalized import Normalized
+from .recent import AuctionNormalized
+from .connected import Reserved, ReservedAuction, POLICIES
+from .mobile import Mobile, MobileAuction, MobileReserved, MobileReservedAuction, HumanConfig
+
+
+class SimulationSession:
+    def __init__(self,cfg=None,*,profile=None,planner="legacy",policy=None,
+                 human=None,idle_mode="legacy",patrol_period_s=2.,status_dir=None):
+        self.cfg=cfg or Config()
+        self.profile=profile or self.cfg.profile
+        self.planner=planner
+        self.policy=policy or self.cfg.policy
+        self.human=human if isinstance(human,HumanConfig) else HumanConfig(**(human or {}))
+        self.idle_mode=idle_mode
+        self.patrol_period_s=patrol_period_s
+        self.status_root=Path(status_dir) if status_dir is not None else None
+        self.engine=self._new_engine(self.cfg)
+        self.cfg=self.engine.cfg if self.planner=="legacy" else self.cfg
+
+    def _new_engine(self,cfg):
+        if self.profile not in ("bl","b0","b0_mobile"):raise ValueError("profile must be bl, b0 or b0_mobile")
+        cfg=replace(cfg,profile="b0" if self.profile=="b0_mobile" else self.profile)
+        if self.planner=="legacy":
+            if self.profile=="b0_mobile":raise ValueError("b0_mobile requires astar or upstream_st_astar")
+            e=Engine(replace(cfg,policy=self.policy))
+        else:
+            if self.planner not in ("astar","upstream_st_astar") or self.policy not in POLICIES:
+                raise ValueError("unknown planner or normalized policy")
+            if cfg.observation!="global":raise ValueError("normalized/mobile engine requires global observation")
+            auction=self.policy.endswith("_adapt")
+            reserved=self.planner=="upstream_st_astar"
+            if self.profile=="b0_mobile":
+                cls=(MobileReservedAuction if auction else MobileReserved) if reserved else (MobileAuction if auction else Mobile)
+                e=cls(cfg,self.policy,human=self.human,idle_mode=self.idle_mode,patrol_period_s=self.patrol_period_s)
+            else:
+                cls=(ReservedAuction if auction else Reserved) if reserved else (AuctionNormalized if auction else Normalized)
+                e=cls(cfg,self.policy)
+        try:
+            directory=self.status_root/f"run_{uuid4().hex}" if self.status_root is not None else None
+            e.enable_status(directory)
+        except Exception:
+            e.close();raise
+        return e
+
+    def get_status(self,kind,object_id=None):
+        return self.engine.get_status(kind,object_id)
+
+    def set_status(self,kind,object_id,patch):
+        return self.engine.set_status(kind,object_id,patch)
+
+    def get_kitchens(self):
+        return self.get_status("kitchen")
+
+    def reset(self,**config_patch):
+        """Start a new run; retain prior on-disk databases in their run directories."""
+        cfg=replace(self.cfg,**config_patch)
+        old_profile,old_policy=self.profile,self.policy
+        if "profile" in config_patch and self.profile!="b0_mobile":self.profile=cfg.profile
+        if "policy" in config_patch:self.policy=cfg.policy
+        try:
+            new=self._new_engine(cfg)
+        except Exception:
+            self.profile,self.policy=old_profile,old_policy
+            raise
+        old=self.engine;self.engine=new;self.cfg=cfg;old.close()
+        return new.metrics()
+
+    def set_kitchens(self,kitchens):
+        """Relocate/resize/add/remove kitchens before the first logical step."""
+        if self.engine.tick!=0:raise ValueError("kitchen layout is fixed within a run; use reset to start a new run")
+        self.reset(kitchens=kitchens)
+        return self.get_kitchens()
+
+    def set_kitchen(self,kitchen_id,**geometry):
+        if not geometry or set(geometry)-{"x","y","width","height"}:
+            raise ValueError("set x, y, width and/or height")
+        specs=list(self.engine.cfg.kitchen_specs)
+        index=next((i for i,k in enumerate(specs) if k.id==kitchen_id),None)
+        if index is None:raise KeyError(kitchen_id)
+        specs[index]=replace(specs[index],**geometry)
+        self.set_kitchens(specs)
+        return self.get_status("kitchen",kitchen_id)
+
+    def step(self,n=1,actions=None):
+        if type(n) is not int or not 1<=n<=10000:raise ValueError("n must be 1..10000")
+        if actions is not None and (self.planner!="legacy" or self.policy!="external" or n!=1):
+            raise ValueError("external actions require legacy external policy and n=1")
+        for _ in range(min(n,self.engine.cfg.steps-self.engine.tick)):
+            self.engine.step(actions)
+        return self.engine.metrics()
+
+    def close(self):
+        self.engine.close()
+
+    def __enter__(self): return self
+    def __exit__(self,*exc): self.close()

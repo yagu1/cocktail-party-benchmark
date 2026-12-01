@@ -1,43 +1,70 @@
-"""Localhost-only JSON service. Ground truth routes are for experiment operators."""
+"""Localhost-only administrative JSON API; not an authorization boundary."""
 from http.server import BaseHTTPRequestHandler,HTTPServer
-from dataclasses import replace
+from urllib.parse import urlsplit,unquote
 import json
-from .engine import Engine
-from .model import Config
+from .session import SimulationSession
+from .status import KINDS
 
-def serve(cfg,port=8765):
-    engine=Engine(cfg)
+
+def make_server(session,port=8765):
     class Handler(BaseHTTPRequestHandler):
         def send_json(self,obj,status=200):
-            body=json.dumps(obj,ensure_ascii=False).encode();self.send_response(status);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
+            body=json.dumps(obj,ensure_ascii=False).encode()
+            self.send_response(status);self.send_header("Content-Type","application/json; charset=utf-8")
+            self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+
+        def parts(self):
+            return [unquote(p) for p in urlsplit(self.path).path.split("/") if p]
+
+        def body(self):
+            length=int(self.headers.get("Content-Length","0"))
+            if not 0<=length<=1000000:raise ValueError("invalid body length")
+            data=json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(data,dict):raise ValueError("object body required")
+            return data
+
         def do_GET(self):
             try:
-                if self.path=='/health':return self.send_json({'ok':True})
-                if self.path=='/state':return self.send_json(engine.state())
-                if self.path=='/grid':return self.send_json({'grid':engine.text()})
-                if self.path=='/metrics':return self.send_json(engine.metrics())
-                if self.path=='/events':return self.send_json(engine.last_events)
-                if self.path.startswith('/observations/'):return self.send_json(engine.observation(self.path.split('/')[-1]).as_dict())
-                return self.send_json({'error':'not found'},404)
-            except KeyError:return self.send_json({'error':'unknown robot'},404)
-        def do_POST(self):
-            nonlocal engine
+                p=self.parts();e=session.engine
+                if p==["health"]:return self.send_json({"ok":True})
+                if p==["state"]:return self.send_json(e.state())
+                if p==["grid"]:return self.send_json({"grid":e.text()})
+                if p==["metrics"]:return self.send_json(e.metrics())
+                if p==["events"]:return self.send_json(e.last_events)
+                if len(p)==2 and p[0]=="observations":return self.send_json(e.observation(p[1]).as_dict())
+                if p==["objects"]:return self.send_json({kind:session.get_status(kind) for kind in KINDS})
+                if p and p[0]=="objects" and len(p) in (2,3):
+                    return self.send_json(session.get_status(p[1],p[2] if len(p)==3 else None))
+                return self.send_json({"error":"not found"},404)
+            except KeyError:return self.send_json({"error":"unknown object"},404)
+
+        def do_PATCH(self):
             try:
-                length=int(self.headers.get('Content-Length','0'))
-                if not 0<=length<=1000000:raise ValueError('invalid body length')
-                data=json.loads(self.rfile.read(length) or b'{}')
-                if not isinstance(data,dict):raise ValueError('object body required')
-                if self.path=='/reset':
-                    new=Engine(replace(cfg,**data));engine.close();engine=new;return self.send_json(engine.metrics())
-                if self.path=='/step':
-                    n=data.get('n',1);actions=data.get('actions')
-                    if type(n) is not int or not 1<=n<=10000:raise ValueError('n must be 1..10000')
-                    if actions is not None and (engine.cfg.policy!='external' or n!=1):raise ValueError('external actions require external policy and n=1')
-                    for _ in range(min(n,engine.cfg.steps-engine.tick)):engine.step(actions)
-                    return self.send_json(engine.metrics())
-                return self.send_json({'error':'not found'},404)
-            except (ValueError,TypeError,KeyError) as exc:return self.send_json({'error':str(exc)},400)
-    server=HTTPServer(('127.0.0.1',port),Handler)
-    print(f'Local experiment service: http://127.0.0.1:{port}',flush=True)
-    try:server.serve_forever()
-    finally:engine.close();server.server_close()
+                p=self.parts();data=self.body()
+                if len(p)==3 and p[0]=="objects":
+                    if p[1]=="kitchen" and set(data)&{"x","y","width","height"}:
+                        return self.send_json(session.set_kitchen(p[2],**data))
+                    return self.send_json(session.set_status(p[1],p[2],data))
+                if p==["kitchens"]:
+                    if set(data)!={"kitchens"}:raise ValueError("provide kitchens list only")
+                    return self.send_json(session.set_kitchens(data["kitchens"]))
+                return self.send_json({"error":"not found"},404)
+            except KeyError:return self.send_json({"error":"unknown object"},404)
+            except (ValueError,TypeError,RuntimeError) as exc:return self.send_json({"error":str(exc)},400)
+
+        def do_POST(self):
+            try:
+                p=self.parts();data=self.body()
+                if p==["reset"]:return self.send_json(session.reset(**data))
+                if p==["step"]:return self.send_json(session.step(data.get("n",1),data.get("actions")))
+                return self.send_json({"error":"not found"},404)
+            except (ValueError,TypeError,KeyError,RuntimeError) as exc:return self.send_json({"error":str(exc)},400)
+    return HTTPServer(("127.0.0.1",port),Handler)
+
+
+def serve(cfg,port=8765,**options):
+    with SimulationSession(cfg,**options) as session:
+        server=make_server(session,port)
+        print(f"Local administrative service: http://127.0.0.1:{server.server_port}",flush=True)
+        try:server.serve_forever()
+        finally:server.server_close()

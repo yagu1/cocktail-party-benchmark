@@ -7,7 +7,7 @@ from dataclasses import dataclass, asdict
 from math import ceil, sqrt, isfinite
 import argparse, csv, json, random
 from pathlib import Path
-from .model import Config, Grid
+from .model import Config, Grid, kitchen_args, parse_kitchens
 from .normalized import Normalized, Timing, astar
 from .recent import AuctionNormalized
 from .connected import Reserved, ReservedAuction, POLICIES, conflicts
@@ -71,13 +71,25 @@ class MobileMixin:
         self.path_resets=0;self.interrupted_service=0;self.human_moves=0
         self.human_grid=Grid(cfg.width,cfg.height,self.tables|self.kitchen)
         perimeter=tuple(sorted({q for p in self.kitchen for q in self.human_grid.neighbors(p)}))
-        if len(self.kitchen)>1:
-            south=max(y for x,y in self.kitchen)+1
-            self.station_access=tuple(q for q in perimeter if q[1]==south)
-            self.robot_access=tuple(q for q in perimeter if q not in self.station_access)
-            if not self.station_access or not self.robot_access:raise ValueError('kitchen needs public and robot counters')
-        else:
-            self.station_access=tuple(self.human_grid.neighbors(self.station));self.robot_access=self.station_access
+        self.robot_ports={};self.guest_ports={}
+        for kid,k in self.kitchens.items():
+            ports=tuple(sorted({q for p in k.cells for q in self.human_grid.neighbors(p)}))
+            if len(k.cells)==1:
+                public=robot=tuple(self.human_grid.neighbors(k.anchor))
+            else:
+                public=tuple(q for q in ports if q[1]==k.y+k.height)
+                # Explicit layouts can touch a wall: choose another side if south is unavailable.
+                if cfg.kitchens is not None and (not public or len(public)==len(ports)):
+                    for alternative in (tuple(q for q in ports if q[1]==k.y-1),
+                                        tuple(q for q in ports if q[0]==k.x+k.width),
+                                        tuple(q for q in ports if q[0]==k.x-1)):
+                        if alternative and len(alternative)<len(ports):
+                            public=alternative;break
+                robot=tuple(q for q in ports if q not in public)
+            if not public or not robot:raise ValueError(f'kitchen {kid} needs public and robot counters')
+            self.guest_ports[kid]=public;self.robot_ports[kid]=robot
+        self.station_access=self._all_ports(self.guest_ports)
+        self.robot_access=self._all_ports(self.robot_ports)
         old_mean=sum(self.home_distances[k] for k in self.sites)/len(self.sites)
         self._refresh_geometry()
         if any(k not in self.home_distances for k in self.sites):raise ValueError('initial service site inaccessible from robot counter')
@@ -357,7 +369,7 @@ class MobileMixin:
                 qid,start=s.queue.popleft();s.volume=1.;p.self_served+=1;self.self_served+=1
                 w=self.tick-start;self.self_wait_ticks+=w;self.total_wait_completed+=w
                 p.drink='drinking';p.social='seek';p.destination=None;p.self_ticks=0
-                self._event('self_serve',guest=gid,request=qid,wait_ticks=w)
+                self._record_supply(s.pos,1,guest=True,visit=True);self._event('self_serve',guest=gid,request=qid,wait_ticks=w)
         # Social gauge evolves every physical tick; drinking does not stop conversation.
         self._social_update()
         period=max(1,ceil(h.move_period_s/dt-1e-10))
@@ -419,6 +431,7 @@ class MobileMixin:
         offset=len(self.last_events)
         self._human_phase()
         self.events.extend(self.last_events[offset:])
+        self._status_sync()
         return self.metrics()
 
     def _consume_guest(self,site,fresh):
@@ -483,11 +496,12 @@ class MobileAuction(MobileMixin,AuctionNormalized):pass
 class MobileReserved(MobileMixin,Reserved):pass
 class MobileReservedAuction(MobileMixin,ReservedAuction):pass
 
-def run(cfg,policy,planner='upstream_st_astar',human=HumanConfig(),trace=None,idle_mode='legacy',patrol_period_s=2.0):
+def run(cfg,policy,planner='upstream_st_astar',human=HumanConfig(),trace=None,idle_mode='legacy',patrol_period_s=2.0,status_dir=None):
     if planner not in ('astar','upstream_st_astar'):raise ValueError(planner)
     cls=(MobileReservedAuction if policy.endswith('_adapt') else MobileReserved) if planner=='upstream_st_astar' else (MobileAuction if policy.endswith('_adapt') else Mobile)
     e=cls(cfg,policy,human=human,idle_mode=idle_mode,patrol_period_s=patrol_period_s)
     try:
+        if status_dir is not None:e.enable_status(status_dir)
         f=open(trace,'w',encoding='utf8') if trace else None
         try:
             if f:f.write(json.dumps(e.state())+'\n')
@@ -501,14 +515,14 @@ def run(cfg,policy,planner='upstream_st_astar',human=HumanConfig(),trace=None,id
     finally:e.close()
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--seconds',type=int,default=300);p.add_argument('--guests',type=int,default=20);p.add_argument('--robots',type=int,default=3);p.add_argument('--capacity',type=int,default=5);p.add_argument('--drink-time',type=float,default=120);p.add_argument('--wait-limit',type=float,default=30);p.add_argument('--table-width',type=int,default=2);p.add_argument('--table-height',type=int,default=2);p.add_argument('--no-social-mobility',action='store_true');p.add_argument('--no-self-seek',action='store_true');p.add_argument('--seed',type=int,default=0);p.add_argument('--seeds',type=int,default=1);p.add_argument('--policies',nargs='+',choices=POLICIES,default=['gric']);p.add_argument('--planners',nargs='+',choices=['astar','upstream_st_astar'],default=['upstream_st_astar']);p.add_argument('--out',default='mobile.csv');p.add_argument('--trace');p.add_argument('--kitchen-width',type=int,default=4);p.add_argument('--kitchen-height',type=int,default=3);p.add_argument('--idle-mode',choices=['legacy','stationary','patrol','perimeter','kitchen'],default='patrol');p.add_argument('--talk-drink-factor',type=float,default=.5);p.add_argument('--table-count',type=int,choices=[4,6],default=4);p.add_argument('--patrol-period',type=float,default=2.0);a=p.parse_args()
-    if a.trace and len(a.policies)*len(a.planners)*a.seeds!=1:p.error('trace requires a single run')
+    p=argparse.ArgumentParser();p.add_argument('--seconds',type=int,default=300);p.add_argument('--guests',type=int,default=20);p.add_argument('--robots',type=int,default=3);p.add_argument('--capacity',type=int,default=5);p.add_argument('--drink-time',type=float,default=120);p.add_argument('--wait-limit',type=float,default=30);p.add_argument('--table-width',type=int,default=2);p.add_argument('--table-height',type=int,default=2);p.add_argument('--no-social-mobility',action='store_true');p.add_argument('--no-self-seek',action='store_true');p.add_argument('--seed',type=int,default=0);p.add_argument('--seeds',type=int,default=1);p.add_argument('--policies',nargs='+',choices=POLICIES,default=['gric']);p.add_argument('--planners',nargs='+',choices=['astar','upstream_st_astar'],default=['upstream_st_astar']);p.add_argument('--out',default='mobile.csv');p.add_argument('--trace');p.add_argument('--kitchen-width',type=int,default=4);p.add_argument('--kitchen-height',type=int,default=3);p.add_argument('--idle-mode',choices=['legacy','stationary','patrol','perimeter','kitchen'],default='patrol');p.add_argument('--talk-drink-factor',type=float,default=.5);p.add_argument('--table-count',type=int,choices=[4,6],default=4);p.add_argument('--patrol-period',type=float,default=2.0);kitchen_args(p);p.add_argument('--status-dir');a=p.parse_args()
+    if (a.trace or a.status_dir) and len(a.policies)*len(a.planners)*a.seeds!=1:p.error('trace/status-dir requires a single run')
     rows=[]
     for seed in range(a.seed,a.seed+a.seeds):
-        cfg=Config(profile='b0',robots=a.robots,guests=a.guests,capacity=a.capacity,steps=a.seconds*2,dt=.5,drink_time=a.drink_time,observation='global',seed=seed,block_limit=16,table_count=a.table_count,table_width=a.table_width,table_height=a.table_height,kitchen_width=a.kitchen_width,kitchen_height=a.kitchen_height)
+        cfg=Config(profile='b0',robots=a.robots,guests=a.guests,capacity=a.capacity,steps=a.seconds*2,dt=.5,drink_time=a.drink_time,observation='global',seed=seed,block_limit=16,table_count=a.table_count,table_width=a.table_width,table_height=a.table_height,kitchen_width=a.kitchen_width,kitchen_height=a.kitchen_height,kitchens=parse_kitchens(a.kitchen))
         for policy in a.policies:
             for planner in a.planners:
-                row=run(cfg,policy,planner,HumanConfig(wait_limit_s=a.wait_limit,social_mobility=not a.no_social_mobility,self_seek_enabled=not a.no_self_seek,talk_drink_factor=a.talk_drink_factor),a.trace,a.idle_mode,a.patrol_period);rows.append(row);print(policy,planner,seed,row['robot_served'],row['self_served'],flush=True)
+                row=run(cfg,policy,planner,HumanConfig(wait_limit_s=a.wait_limit,social_mobility=not a.no_social_mobility,self_seek_enabled=not a.no_self_seek,talk_drink_factor=a.talk_drink_factor),a.trace,a.idle_mode,a.patrol_period,a.status_dir);rows.append(row);print(policy,planner,seed,row['robot_served'],row['self_served'],flush=True)
     with open(a.out,'w',newline='') as f:
         w=csv.DictWriter(f,fieldnames=list(dict.fromkeys(k for r in rows for k in r)));w.writeheader();w.writerows(rows)
 if __name__=='__main__':main()

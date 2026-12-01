@@ -12,3 +12,5 @@ No GitHub token is needed. Open a notebook below, run its setup cell, then follo
 - [07_Result_Analysis.ipynb](https://colab.research.google.com/github/yagu1/cocktail-party-benchmark/blob/main/Notebooks/07_Result_Analysis.ipynb) — descriptive analysis
 
 Gated LLMs may require accepting their terms and HF_TOKEN; this is unrelated to GitHub authentication. Models are not bundled. Colab and GPU execution have not yet been verified. The mobile engine currently has no external LLM interface; the optional external-policy loop uses the legacy engine.
+
+- [08_Object_Status.ipynb](https://colab.research.google.com/github/yagu1/cocktail-party-benchmark/blob/main/Notebooks/08_Object_Status.ipynb) — configure B-L/B0/B0-mobile kitchen layouts; inspect per-object getters, setters and SQLite. 01/02 also accept optional kitchen layout JSON.

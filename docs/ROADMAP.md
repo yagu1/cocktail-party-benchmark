@@ -9,3 +9,14 @@
 - [ ] Evaluate network delay/loss, prediction, collection and further scenarios as independent extensions.
 
 The benchmark is a prototype; planned items are not implemented merely because they appear here.
+
+## Incremental configurable features
+
+- [x] Configurable kitchen count, size and position across B-L/B0/B0-mobile; preserve default centered kitchen.
+- [x] Administrative object status getters/setters, per-object SQLite snapshots, localhost API and Notebook 08.
+- [ ] Add composable feature switches and validated presets for orders, typed stock, preparation timers and finite capacity. Preserve reference scenarios, check regressions and independent random streams.
+- [ ] Add explicit kitchen selection/commitment and queueing as optional features; runtime relocation requires a separate definition of reservation and resource handling.
+- [ ] Extend object-level interfaces to semantic actions and restricted worker observation access. Keep truth inaccessible to policy adapters.
+- [ ] Verify Colab runtime; maintain compatibility and document remaining limitations.
+
+See [CHALLENGE_CATALOG.md](CHALLENGE_CATALOG.md) and [OBJECT_STATUS_API.md](OBJECT_STATUS_API.md).

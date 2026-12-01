@@ -1,9 +1,44 @@
 from dataclasses import dataclass, asdict
 from collections import deque
 from pathlib import Path
-import json, math, random
+import json, math, random, re
 
 Pos = tuple[int, int]
+
+@dataclass(frozen=True)
+class KitchenSpec:
+    """Rectangular kitchen footprint; x,y are the top-left grid cell."""
+    id: str
+    x: int
+    y: int
+    width: int = 1
+    height: int = 1
+
+    def __post_init__(self):
+        if not isinstance(self.id, str) or not re.fullmatch(r"K[A-Za-z0-9_-]{1,63}", self.id):
+            raise ValueError("kitchen id must start with K and contain only letters, digits, _ or -")
+        if any(type(v) is not int for v in (self.x,self.y,self.width,self.height)):
+            raise ValueError("kitchen geometry must use integer cells")
+        if min(self.x,self.y)<0 or min(self.width,self.height)<1:
+            raise ValueError("invalid kitchen geometry")
+
+    @property
+    def cells(self):
+        return frozenset((self.x+a,self.y+b) for a in range(self.width) for b in range(self.height))
+
+    @property
+    def anchor(self):
+        return (self.x+(self.width-1)//2,self.y+(self.height-1)//2)
+
+
+def kitchen_args(parser):
+    parser.add_argument("--kitchen", action="append", nargs=5, metavar=("ID","X","Y","WIDTH","HEIGHT"),
+                        help="repeat to configure rectangular kitchens; positions are top-left cells")
+
+
+def parse_kitchens(args):
+    return None if args is None else tuple(KitchenSpec(a[0],*(int(v) for v in a[1:])) for a in args)
+
 
 @dataclass(frozen=True)
 class Config:
@@ -35,6 +70,16 @@ class Config:
     table_height: int = 2
     kitchen_width: int = 1
     kitchen_height: int = 1
+    # None preserves the original single centered kitchen and its legacy dimensions.
+    kitchens: tuple[KitchenSpec, ...] | None = None
+
+    @property
+    def kitchen_specs(self):
+        if self.kitchens is not None:
+            return self.kitchens
+        return (KitchenSpec("K001",self.width//2-(self.kitchen_width-1)//2,
+                            self.height//2-(self.kitchen_height-1)//2,
+                            self.kitchen_width,self.kitchen_height),)
 
     def __post_init__(self):
         if self.profile not in ('bl','b0'): raise ValueError('profile must be bl or b0')
@@ -45,6 +90,18 @@ class Config:
             if type(v) is not int or v < (0 if name in ('radius','seed') else 1): raise ValueError(f'invalid {name}')
         if self.table_count not in (4,6): raise ValueError('table_count must be 4 or 6')
         if min(self.width,self.height)<12: raise ValueError('minimum grid is 12 x 12')
+        if self.kitchens is not None:
+            if not isinstance(self.kitchens,(tuple,list)) or not self.kitchens:
+                raise ValueError("kitchens must be a nonempty list, or None for legacy layout")
+            specs=tuple(k if isinstance(k,KitchenSpec) else KitchenSpec(**k) for k in self.kitchens)
+            object.__setattr__(self,"kitchens",specs)
+        ids=set(); occupied=set()
+        for k in self.kitchen_specs:
+            if k.id in ids: raise ValueError("duplicate kitchen id")
+            if k.x+k.width>self.width or k.y+k.height>self.height:
+                raise ValueError("kitchen outside field")
+            if occupied & k.cells: raise ValueError("overlapping kitchens")
+            ids.add(k.id); occupied.update(k.cells)
         for name in ('dt','cell_m','lambda_mean','lambda_sd','lambda_min','lambda_est','drink_time','sip_probability','random_visit'):
             v=getattr(self,name)
             if not isinstance(v,(int,float)) or not math.isfinite(v) or v<0: raise ValueError(f'invalid {name}')

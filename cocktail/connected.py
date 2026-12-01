@@ -7,7 +7,7 @@ from dataclasses import replace
 import argparse, csv, json
 from .normalized import Normalized, Timing, run as plain_run
 from .recent import AuctionNormalized, run as recent_run
-from .model import Config
+from .model import Config, kitchen_args, parse_kitchens
 from .policies import HOME, WAIT
 from .mapf_backend import GridWorld, plan_path, _reservations, SOURCE, REVISION
 
@@ -169,13 +169,13 @@ def _job(args):
     return m
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--out',required=True);p.add_argument('--seconds',type=int,default=300);p.add_argument('--seeds',type=int,default=3);p.add_argument('--workers',type=int,default=4);p.add_argument('--capacities',nargs='+',type=int,default=[1,5]);p.add_argument('--drink-times',nargs='+',type=int,default=[120]);p.add_argument('--profiles',nargs='+',default=['bl','b0'],choices=['bl','b0']);p.add_argument('--policies',nargs='+',default=POLICIES,choices=POLICIES);p.add_argument('--planners',nargs='+',default=['astar','upstream_st_astar'],choices=['astar','upstream_st_astar']);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--out',required=True);p.add_argument('--seconds',type=int,default=300);p.add_argument('--seeds',type=int,default=3);p.add_argument('--workers',type=int,default=4);p.add_argument('--capacities',nargs='+',type=int,default=[1,5]);p.add_argument('--drink-times',nargs='+',type=int,default=[120]);p.add_argument('--profiles',nargs='+',default=['bl','b0'],choices=['bl','b0']);p.add_argument('--policies',nargs='+',default=POLICIES,choices=POLICIES);p.add_argument('--planners',nargs='+',default=['astar','upstream_st_astar'],choices=['astar','upstream_st_astar']);kitchen_args(p);a=p.parse_args()
     jobs=[]
     for profile in a.profiles:
         for c in a.capacities:
             for tau in a.drink_times:
                 for seed in range(a.seeds):
-                    cfg=Config(profile=profile,robots=3,guests=20,capacity=c,drink_time=tau,dt=.5,cell_m=.5,steps=a.seconds*2,seed=seed,observation='global',lambda_mean=20/tau/25,lambda_sd=0,lambda_min=0,lambda_est=20/tau/25,block_limit=16)
+                    cfg=Config(profile=profile,robots=3,guests=20,capacity=c,drink_time=tau,dt=.5,cell_m=.5,steps=a.seconds*2,seed=seed,observation='global',lambda_mean=20/tau/25,lambda_sd=0,lambda_min=0,lambda_est=20/tau/25,block_limit=16,kitchens=parse_kitchens(a.kitchen))
                     for policy in a.policies:
                         for planner in a.planners:jobs.append((cfg,policy,planner))
     from concurrent.futures import ProcessPoolExecutor

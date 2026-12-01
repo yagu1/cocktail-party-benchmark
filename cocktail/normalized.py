@@ -6,7 +6,7 @@ from heapq import heappush, heappop
 from math import ceil
 import argparse, csv
 from .engine import Engine
-from .model import Config
+from .model import Config, kitchen_args, parse_kitchens
 from .policies import HOME, WAIT
 
 @dataclass(frozen=True)
@@ -135,7 +135,7 @@ class Normalized(Engine):
             b=self.busy[rid];b[0]-=1
             if b[0]>0:continue
             if target==HOME:
-                r.stock+=1;r.delivered_trip-=1;self._event('load',robot=rid,stock=r.stock)
+                self._record_supply(r.pos,1);r.stock+=1;r.delivered_trip-=1;self._event('load',robot=rid,stock=r.stock)
             else:
                 s=self.sites[target]
                 if s.queue and r.stock:
@@ -147,7 +147,7 @@ class Normalized(Engine):
             if b[1]>0 and (target==HOME or self.sites[target].queue):b[0]=tm.ticks(tm.load_s if target==HOME else tm.serve_s,dt)
             else:
                 del self.busy[rid]
-                if target==HOME:r.refills+=1
+                if target==HOME:r.refills+=1;self._record_supply(r.pos,0,visit=True)
                 else:r.last_site=target
                 self._release(r)
         self._move(order,serviced)
@@ -160,6 +160,8 @@ class Normalized(Engine):
             for site in self.sites.values():self._consume_guest(site,fresh)
         self._sense();self.check();self.events.extend(self.last_events)
         assert all(self.robots[rid].target==s for s,rid in self.token.items())
+        # Mobile subclasses finish their human phase before publishing object status.
+        if not hasattr(self,'people'):self._status_sync()
         return self.metrics()
     def _consume_guest(self,site,fresh):
         c=self.cfg
@@ -189,12 +191,12 @@ def run(cfg,policy,timing=Timing()):
     finally:e.close()
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--out',default='normalized.csv');p.add_argument('--seconds',type=int,default=600);p.add_argument('--seeds',type=int,default=3);p.add_argument('--profile',choices=['b0','bl'],default='b0');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--out',default='normalized.csv');p.add_argument('--seconds',type=int,default=600);p.add_argument('--seeds',type=int,default=3);p.add_argument('--profile',choices=['b0','bl'],default='b0');kitchen_args(p);a=p.parse_args()
     rows=[]
     for capacity in (1,5):
         for tau in (120,240):
             for seed in range(a.seeds):
-                cfg=Config(profile=a.profile,robots=3,guests=20,capacity=capacity,drink_time=tau,dt=.5,cell_m=.5,steps=a.seconds*2,seed=seed,observation='global',lambda_mean=20/tau/25,lambda_sd=0,lambda_min=0,lambda_est=20/tau/25,block_limit=16)
+                cfg=Config(profile=a.profile,robots=3,guests=20,capacity=capacity,drink_time=tau,dt=.5,cell_m=.5,steps=a.seconds*2,seed=seed,observation='global',lambda_mean=20/tau/25,lambda_sd=0,lambda_min=0,lambda_est=20/tau/25,block_limit=16,kitchens=parse_kitchens(a.kitchen))
                 for policy in ('gr','gric','nearest','token','token_swap'):
                     rows.append(run(cfg,policy));print(capacity,tau,seed,policy,rows[-1]['served'],flush=True)
     with open(a.out,'w',newline='') as f:

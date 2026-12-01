@@ -1,7 +1,7 @@
 """Authoritative simulation, observation boundary, and common execution."""
 from collections import deque
 from dataclasses import asdict
-import random, math
+import random, math, json
 from .model import Config, Grid, Site, Robot, Peer, Observation, poisson
 from .memory import Memory
 from .policies import Policy, HOME, WAIT
@@ -11,10 +11,12 @@ class Engine:
         self.cfg=cfg; self.tick=0; self.generated=0; self.served=0; self.wait_ticks=0; self.conflicts=0; self.invalid=0
         self.seq=0; self.events=[]; self.last_events=[]; self.total_wait_completed=0
         self.arrival_rng=random.Random(cfg.seed+10001); self.layout_rng=random.Random(cfg.seed+20003)
-        self.station=(cfg.width//2,cfg.height//2)
-        kx=self.station[0]-(cfg.kitchen_width-1)//2; ky=self.station[1]-(cfg.kitchen_height-1)//2
-        self.kitchen=frozenset((kx+x,ky+y) for x in range(cfg.kitchen_width) for y in range(cfg.kitchen_height))
-        if any(not (0<=x<cfg.width and 0<=y<cfg.height) for x,y in self.kitchen):raise ValueError('kitchen outside field')
+        self.kitchens={k.id:k for k in cfg.kitchen_specs}
+        self.station=cfg.kitchen_specs[0].anchor  # compatibility: first kitchen anchor
+        self.kitchen=frozenset().union(*(k.cells for k in self.kitchens.values()))
+        self.kitchen_usage={kid:dict(robot_units=0,guest_units=0,robot_refill_visits=0,guest_refills=0)
+                            for kid in self.kitchens}
+        self._status_registry=None
         tables=set()
         if cfg.profile=='b0':
             for x in (cfg.width//4,3*cfg.width//4):
@@ -25,11 +27,13 @@ class Engine:
                     tables.update(part)
         self.tables=frozenset(tables)
         self.grid=Grid(cfg.width,cfg.height,tables|self.kitchen)
-        self.home=tuple(self.grid.neighbors(self.station)) if len(self.kitchen)==1 else tuple(sorted({q for p in self.kitchen for q in self.grid.neighbors(p)})); self.sites={}
+        self.robot_ports=self._ports(self.grid)
+        self.guest_ports=dict(self.robot_ports)
+        self.home=self._all_ports(self.robot_ports); self.sites={}
         if cfg.profile=='bl':
             positions=[(x,y) for y in range(0,cfg.height,cfg.stride) for x in range(0,cfg.width,cfg.stride) if (x,y) not in self.grid.blocked]
         else:
-            candidates=[(x,y) for y in range(1,cfg.height-1) for x in range(1,cfg.width-1) if (x,y) not in self.grid.blocked and (x,y) not in self.home and abs(x-self.station[0])+abs(y-self.station[1])>2]
+            candidates=[(x,y) for y in range(1,cfg.height-1) for x in range(1,cfg.width-1) if (x,y) not in self.grid.blocked and (x,y) not in self.home and min(abs(x-k.anchor[0])+abs(y-k.anchor[1]) for k in self.kitchens.values())>2]
             if cfg.guests>len(candidates): raise ValueError('too many guests')
             positions=self.layout_rng.sample(candidates,cfg.guests)
         for n,pos in enumerate(positions):
@@ -40,13 +44,13 @@ class Engine:
         if not self.sites: raise ValueError('no demand sites')
         self.guests=frozenset(s.pos for s in self.sites.values()) if cfg.profile=='b0' else frozenset()
         self.grid=Grid(cfg.width,cfg.height,self.grid.blocked|self.guests)
-        self.home=tuple(self.grid.neighbors(self.station)) if len(self.kitchen)==1 else tuple(sorted({q for p in self.kitchen for q in self.grid.neighbors(p)}))
+        self.home=self._all_ports(self._ports(self.grid))
         if not self.home: raise ValueError('station inaccessible')
         self.goals={s.id:tuple(self.grid.neighbors(s.pos)) if cfg.profile=='b0' else (s.pos,) for s in self.sites.values()}
         self.goals[HOME]=self.home
         free=[(x,y) for y in range(cfg.height) for x in range(cfg.width) if (x,y) not in self.grid.blocked]
         # Start at distinct cells near the station, with full payload.
-        free.sort(key=lambda p:(abs(p[0]-self.station[0])+abs(p[1]-self.station[1]),p))
+        free.sort(key=lambda p:(min(abs(p[0]-k.anchor[0])+abs(p[1]-k.anchor[1]) for k in self.kitchens.values()),p))
         if cfg.robots>len(free): raise ValueError('too many robots')
         self.robots={f'R{i+1:03d}':Robot(f'R{i+1:03d}',free[i],cfg.capacity,cfg.capacity) for i in range(cfg.robots)}
         self.memories={r:Memory() for r in self.robots}; self.peer_records={r:{} for r in self.robots}
@@ -59,7 +63,61 @@ class Engine:
         self.home_distances={k:min(self.home_map[p] for p in ps if p in self.home_map) for k,ps in self.goals.items() if any(p in self.home_map for p in ps)}
         if any(s not in self.home_distances for s in self.sites): raise ValueError('unreachable demand site in layout')
         self._sense(); self.check()
+    def _ports(self,grid):
+        result={}
+        for kid,k in self.kitchens.items():
+            ports=(tuple(grid.neighbors(k.anchor)) if len(k.cells)==1 else
+                   tuple(sorted({q for p in k.cells for q in grid.neighbors(p)})))
+            if not ports: raise ValueError(f"kitchen {kid} has no accessible counter")
+            result[kid]=ports
+        return result
+
+    @staticmethod
+    def _all_ports(ports):
+        if len(ports)==1: return next(iter(ports.values()))
+        return tuple(sorted({p for group in ports.values() for p in group}))
+
+    def _kitchen_at(self,pos,guest=False):
+        ports=self.guest_ports if guest else self.robot_ports
+        # A shared access cell is attributed deterministically to the first configured kitchen.
+        return next((kid for kid,cells in ports.items() if pos in cells),None)
+
+    def _record_supply(self,pos,units,guest=False,visit=False):
+        kid=self._kitchen_at(pos,guest)
+        if kid is None: raise RuntimeError("supply outside kitchen access cells")
+        usage=self.kitchen_usage[kid]
+        usage["guest_units" if guest else "robot_units"]+=units
+        if visit: usage["guest_refills" if guest else "robot_refill_visits"]+=1
+
+    def kitchen_statuses(self):
+        return [dict(asdict(k),position=(k.x,k.y),size=(k.width,k.height),
+                     cells=sorted(k.cells),robot_access=list(self.robot_ports[k.id]),
+                     guest_access=list(self.guest_ports[k.id]),status="available",
+                     inventory="unlimited",**self.kitchen_usage[k.id]) for k in self.kitchens.values()]
+
+    def enable_status(self,directory=None):
+        """Enable a per-object SQLite snapshot store; no decision-policy access."""
+        if self._status_registry is not None:
+            raise RuntimeError("status registry is already enabled")
+        from .status import StatusRegistry
+        self._status_registry=StatusRegistry(self,directory)
+        return self._status_registry
+
+    def _status_sync(self):
+        if self._status_registry is not None: self._status_registry.sync()
+
+    def get_status(self,kind,object_id=None):
+        if self._status_registry is None: self.enable_status()
+        self._status_registry.sync()
+        return self._status_registry.get(kind,object_id)
+
+    def set_status(self,kind,object_id,patch):
+        if self._status_registry is None: self.enable_status()
+        return self._status_registry.set(kind,object_id,patch)
+
     def close(self):
+        if self._status_registry is not None:
+            self._status_registry.close();self._status_registry=None
         for m in self.memories.values(): m.close()
     def _event(self,kind,**data):
         self.last_events.append({'tick':self.tick,'type':kind,**data})
@@ -128,7 +186,7 @@ class Engine:
             if r.target is None or r.pos not in self.goals[r.target]:continue
             target=r.target
             if target==HOME:
-                r.stock=r.capacity;r.delivered_trip=0;r.refills+=1;self._event('refill',robot=rid,stock=r.stock)
+                self._record_supply(r.pos,r.capacity-r.stock,visit=True);r.stock=r.capacity;r.delivered_trip=0;r.refills+=1;self._event('refill',robot=rid,stock=r.stock)
             else:
                 s=self.sites[target]; n=min(r.stock,len(s.queue))
                 for _ in range(n):
@@ -163,6 +221,7 @@ class Engine:
                 self._event('release',robot=rid,target=r.target);r.target=None;r.blocked=0
         self.wait_ticks+=sum(len(s.queue) for s in self.sites.values())
         self.tick+=1;self._arrivals();self._sense();self.check();self.events.extend(self.last_events)
+        self._status_sync()
         return self.metrics()
     def check(self):
         positions=[r.pos for r in self.robots.values()]
@@ -174,9 +233,9 @@ class Engine:
         assert self.served==sum(r.served for r in self.robots.values())
         if self.cfg.profile=='b0':assert all(len(s.queue)<=1 and (not s.queue or s.volume==0) for s in self.sites.values())
     def metrics(self):
-        return {'profile':self.cfg.profile,'policy':self.cfg.policy,'seed':self.cfg.seed,'tick':self.tick,'sim_seconds':self.tick*self.cfg.dt,'generated':self.generated,'served':self.served,'pending':self.generated-self.served,'served_fraction':self.served/self.generated if self.generated else None,'backlog_item_seconds':self.wait_ticks*self.cfg.dt,'mean_completed_wait_seconds':self.total_wait_completed*self.cfg.dt/self.served if self.served else None,'distance_cells':sum(r.distance for r in self.robots.values()),'refills':sum(r.refills for r in self.robots.values()),'blocked_or_conflict_events':self.conflicts,'invalid':self.invalid}
+        return {'profile':self.cfg.profile,'policy':self.cfg.policy,'seed':self.cfg.seed,'tick':self.tick,'sim_seconds':self.tick*self.cfg.dt,'generated':self.generated,'served':self.served,'pending':self.generated-self.served,'served_fraction':self.served/self.generated if self.generated else None,'backlog_item_seconds':self.wait_ticks*self.cfg.dt,'mean_completed_wait_seconds':self.total_wait_completed*self.cfg.dt/self.served if self.served else None,'distance_cells':sum(r.distance for r in self.robots.values()),'refills':sum(r.refills for r in self.robots.values()),'blocked_or_conflict_events':self.conflicts,'invalid':self.invalid,'kitchen_count':len(self.kitchens),'kitchen_layout':json.dumps([asdict(k) for k in self.kitchens.values()],separators=(',',':'))}
     def state(self):
-        return {'tick':self.tick,'config':self.cfg.to_dict(),'station':self.station,'kitchen':sorted(self.kitchen),'tables':sorted(self.tables),'sites':[{'id':s.id,'pos':s.pos,'rate':s.rate,'pending':len(s.queue),'volume':s.volume} for s in self.sites.values()],'robots':[asdict(r) for r in self.robots.values()],'metrics':self.metrics()}
+        return {'tick':self.tick,'config':self.cfg.to_dict(),'station':self.station,'kitchen':sorted(self.kitchen),'kitchens':self.kitchen_statuses(),'tables':sorted(self.tables),'sites':[{'id':s.id,'pos':s.pos,'rate':s.rate,'pending':len(s.queue),'volume':s.volume} for s in self.sites.values()],'robots':[asdict(r) for r in self.robots.values()],'metrics':self.metrics()}
     def text(self):
         a=[['.' for _ in range(self.cfg.width)] for _ in range(self.cfg.height)]
         for x,y in self.tables:a[y][x]='T'

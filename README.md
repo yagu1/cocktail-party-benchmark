@@ -43,3 +43,7 @@ See [architecture](docs/ARCHITECTURE.md), [information model](docs/INFORMATION_M
 Apache License 2.0. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Cite the repository and exact revision used; see [CITATION.cff](CITATION.cff). Third-party model weights are not distributed here and have their own terms.
 
 This initial public snapshot contains source, tests, configurations and notebooks, not unpublished research results or private project history. Automated verification is configured; Colab and GPU runtime validation remain to be performed.
+
+## Configurable kitchens and status API
+
+See [Kitchen and object status API](docs/OBJECT_STATUS_API.md) and [challenge catalog](docs/CHALLENGE_CATALOG.md). B-L, B0 and B0-mobile accept independently positioned, sized rectangular kitchens; omit the layout for the original centered configuration. The administrative Python/localhost HTTP API provides per-kitchen, per-worker and per-guest status, validated setters and optional persistent per-object SQLite snapshots. Layout changes rebuild the scene before stepping; kitchens do not move while an experiment is active. Notebook 08 demonstrates the API. Finite kitchen capacity, preparation timers, explicit kitchen assignment and multi-type orders remain planned.
