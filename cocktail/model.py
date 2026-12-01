@@ -79,6 +79,7 @@ class Config:
     information: InformationConfig = InformationConfig()
     discovery: DiscoveryConfig = DiscoveryConfig()
     initial_glass: InitialGlassConfig = InitialGlassConfig()
+    refill_threshold: int | None = None  # None: original policy, otherwise mandatory refill at <= threshold
 
     @property
     def kitchen_specs(self):
@@ -95,6 +96,9 @@ class Config:
             if not isinstance(getattr(self,name),cls):raise ValueError(f"invalid {name}")
         if self.discovery.enabled and (self.map_mode!="oracle" or self.observation!="global"):
             raise ValueError("I2 discovery requires oracle map and global peer reference; demand is independently sensed")
+        if self.refill_threshold is not None and (type(self.refill_threshold) is not int or not 0<=self.refill_threshold<self.capacity):
+            raise ValueError("refill_threshold must be 0..capacity-1 or None")
+        if self.refill_threshold is not None and self.map_mode!="oracle":raise ValueError("refill threshold experiment requires oracle map for now")
         if self.profile=="bl" and self.initial_glass.mode!="reference":
             raise ValueError("B-L has no initial glass state")
         if isinstance(self.information,dict):object.__setattr__(self,'information',InformationConfig(**self.information))
@@ -190,8 +194,10 @@ class Observation:
     profile: str
     spatial: dict | None = None
     discovery: dict | None = None
+    refill_threshold: int | None = None
     def as_dict(self):
         result=asdict(self)
+        if self.refill_threshold is None:result.pop('refill_threshold')
         if self.discovery is None:result.pop('discovery')
         if self.spatial is None:result.pop('spatial')  # preserve reference observation schema
         for peer in (result['robot'],*result['peers']):

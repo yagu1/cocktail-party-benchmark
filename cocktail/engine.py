@@ -73,6 +73,7 @@ class Engine:
             for q,v in d.items(): self.home_map[q]=min(v,self.home_map.get(q,v))
         self.home_distances={k:min(self.home_map[p] for p in ps if p in self.home_map) for k,ps in self.goals.items() if any(p in self.home_map for p in ps)}
         if any(s not in self.home_distances for s in self.sites): raise ValueError('unreachable demand site in layout')
+        if self.observation_tasks is not None:self.observation_tasks.attach_goals(self)
         self._sense(); self.check()
     def _init_worker_maps(self):
         c=self.cfg
@@ -204,7 +205,9 @@ class Engine:
         dist,_=self.grid.paths(r.pos)
         ds={k:min(dist[p] for p in ps if p in dist) for k,ps in self.goals.items() if any(p in dist for p in ps)}
         sites=(self.memories[rid].discovery_views(self.sites.values(),self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.profile,self.cfg.discovery.predict) if self.observation_tasks is not None else self.memories[rid].views(self.sites.values(),self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.profile))
-        return Observation(self.tick,self._peer(r),r.capacity,r.delivered_trip,r.last_site,sites,mask_peers(self.peer_records[rid].values(),self._peer(r),self.cfg.information),{k:v for k,v in ds.items() if k!=HOME},self.home_distances.copy(),ds.get(HOME),self.cfg.speed,self.cfg.profile,discovery=self.observation_tasks.view(rid,self.tick) if self.observation_tasks is not None else None)
+        discovery=self.observation_tasks.view(rid,self.tick) if self.observation_tasks is not None else None
+        if discovery is not None:discovery["active_candidates"]=self.observation_tasks.candidates(self,rid,ds)
+        return Observation(self.tick,self._peer(r),r.capacity,r.delivered_trip,r.last_site,sites,mask_peers(self.peer_records[rid].values(),self._peer(r),self.cfg.information),{k:v for k,v in ds.items() if k!=HOME},self.home_distances.copy(),ds.get(HOME),self.cfg.speed,self.cfg.profile,discovery=discovery,refill_threshold=self.cfg.refill_threshold)
     def get_environment_map(self):
         return self.environment_map.snapshot(self)
 
@@ -228,10 +231,24 @@ class Engine:
     def _observation_visits(self,order,serviced):
         if self.observation_tasks is not None:self.observation_tasks.move_visits(self,order,serviced)
 
+    def _needs_refill(self,r):
+        threshold=self.cfg.refill_threshold
+        return r.stock==0 if threshold is None else r.stock<=threshold
+
+    def _active_observation(self,target):
+        return self.observation_tasks is not None and target in self.observation_tasks.targets
+
+    def _active_candidates(self,r,o=None):
+        if self.observation_tasks is None or not self.cfg.discovery.active_visits:return []
+        o=self.observation(r.id) if o is None else o
+        return self.observation_tasks.rank((o.discovery or {}).get("active_candidates",[]),getattr(self,"variant",self.cfg.policy))
+
     def _valid_destination(self,r,target,o):
         if not isinstance(target,str):return False
         if target==WAIT:return True
-        if target==HOME:return o.home_distance is not None
+        if target==HOME:return o.home_distance is not None and (self.cfg.refill_threshold is None or self._needs_refill(r))
+        if self.cfg.refill_threshold is not None and self._needs_refill(r):return False
+        if self._active_observation(target):return any(q["id"]==target for q in (o.discovery or {}).get("active_candidates",[]))
         if self.worker_maps and parse_waypoint(target) is not None:
             return any(q['id']==target for q in o.spatial['frontiers'])
         return target in o.distances and r.stock>0
@@ -315,7 +332,13 @@ class Engine:
             if runtime is not None and not runtime.uses_native(rid):
                 target=runtime.choose(rid)
             else:
-                target=actions.get(rid,WAIT) if self.cfg.policy=='external' else self.policies[rid].choose(o)
+                target=actions.get(rid,WAIT) if self.cfg.policy=='external' else self.policies[rid].choose(o,refill_threshold=self.cfg.refill_threshold)
+                if self.cfg.policy!='external':
+                    if self.cfg.refill_threshold is not None:
+                        if self._needs_refill(r):target=HOME if o.home_distance is not None else WAIT
+                        elif target==HOME:target=WAIT
+                    candidates=self._active_candidates(r,o) if not self._needs_refill(r) else []
+                    if candidates:target=candidates[0]['id']
                 if self.worker_maps and self.cfg.policy!='external' and (target==WAIT or not self._valid_destination(r,target,o)):
                     target=self._frontier(r,o)
                 if runtime is not None:runtime.record_native(rid,target)
@@ -323,6 +346,8 @@ class Engine:
                 self.invalid+=1;self._event('invalid',robot=rid,reason='invalid destination');target=WAIT
             if target!=WAIT:
                 r.target=target; self._event('intent',robot=rid,target=target)
+                if target==HOME and self.cfg.refill_threshold is not None:self._event('refill_intent',robot=rid,stock=r.stock,threshold=self.cfg.refill_threshold)
+                if self._active_observation(target):self.observation_tasks.assigned(self,r,target)
                 # Broadcast the new intent before the next sequential policy choice (explicit approximation).
                 if self.cfg.observation in ('global','local_sync'):
                     for repo in self.peer_records.values():repo[rid]=self._peer(r)
@@ -334,6 +359,10 @@ class Engine:
                 if not self._local_service_ready(r,self._release_local_legacy):continue
             elif r.target is None or r.pos not in self.goals[r.target]:continue
             target=r.target
+            if self._active_observation(target):
+                serviced.add(rid)
+                if self.observation_tasks.arrived(self,r):r.target=None;r.blocked=0
+                continue
             if target==HOME:
                 self._record_supply(r.pos,r.capacity-r.stock,visit=True);r.stock=r.capacity;r.delivered_trip=0;r.refills+=1;self._event('refill',robot=rid,stock=r.stock)
             else:
@@ -365,12 +394,16 @@ class Engine:
                 if p in claimed or p in occupied:
                     self.conflicts+=1;self._event('conflict',robot=rid,cell=p);continue
                 claimed.add(p);r.pos=p;r.distance+=1;progress.add(rid);self._event('move',robot=rid,pos=p)
+                if self._active_observation(r.target):
+                    self.observation_tasks.active_moves+=1
+                    self._event('observe_task_move',robot=rid,target=r.target,pos=r.pos)
         for rid,r in self.robots.items():
             if self.worker_maps or r.target is None:continue
             if rid in progress or r.pos in self.goals[r.target]:r.blocked=0
             else:r.blocked+=1
             if r.blocked>=self.cfg.block_limit:
                 self._event('release',robot=rid,target=r.target);r.target=None;r.blocked=0
+                if self.observation_tasks is not None:self.observation_tasks.visit_remaining.pop(rid,None)
         self.wait_ticks+=sum(len(s.queue) for s in self.sites.values())
         self.tick+=1;self._arrivals();self._sense();self.check();self.events.extend(self.last_events)
         self._status_sync()
@@ -386,8 +419,9 @@ class Engine:
         if self.cfg.profile=='b0':assert all(len(s.queue)<=1 and (not s.queue or s.volume==0) for s in self.sites.values())
     def metrics(self):
         result={'profile':self.cfg.profile,'policy':self.cfg.policy,'seed':self.cfg.seed,'tick':self.tick,'sim_seconds':self.tick*self.cfg.dt,'generated':self.generated,'served':self.served,'pending':self.generated-self.served,'served_fraction':self.served/self.generated if self.generated else None,'backlog_item_seconds':self.wait_ticks*self.cfg.dt,'mean_completed_wait_seconds':self.total_wait_completed*self.cfg.dt/self.served if self.served else None,'distance_cells':sum(r.distance for r in self.robots.values()),'refills':sum(r.refills for r in self.robots.values()),'blocked_or_conflict_events':self.conflicts,'invalid':self.invalid,'kitchen_count':len(self.kitchens),'kitchen_layout':json.dumps([asdict(k) for k in self.kitchens.values()],separators=(',',':'))}
+        if self.cfg.refill_threshold is not None:result['refill_threshold']=self.cfg.refill_threshold
         if self.observation_tasks is not None:
-            result.update(discovery_scope=self.cfg.discovery.scope,discovery_window=self.cfg.discovery.window,
+            result.update(active_observation_tasks=self.cfg.discovery.active_visits,visit_interval_ticks=self.cfg.discovery.visit_interval_ticks,visit_dwell_ticks=self.cfg.discovery.visit_dwell_ticks,discovery_scope=self.cfg.discovery.scope,discovery_window=self.cfg.discovery.window,
                           scan_period_ticks=self.cfg.discovery.period_ticks,scan_duration_ticks=self.cfg.discovery.duration_ticks,
                           demand_memory=self.cfg.discovery.memory,demand_prediction=self.cfg.discovery.predict,
                           observation_explore=self.cfg.discovery.explore,**self.observation_tasks.metrics(self))

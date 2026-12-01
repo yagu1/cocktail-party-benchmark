@@ -65,3 +65,5 @@ Notebook parameter execution audit: [workflow](https://github.com/yagu1/cocktail
 ## Demand discovery
 
 [Demand discovery](docs/DEMAND_DISCOVERY.md) adds explicit observation jobs and initial-only glass randomization. Notebook 12 compares scopes and windows with matched seeds.
+
+Active table observation and threshold refill: see [DEMAND_DISCOVERY.md](docs/DEMAND_DISCOVERY.md) and Notebook 13.

@@ -10,7 +10,10 @@ class DiscoveryConfig:
     duration_ticks: int = 0
     memory: bool = True
     predict: bool = True
-    explore: bool = False     # optional scan-visit compensation
+    explore: bool = False     # historical idle-only visit compensation
+    active_visits: bool = False  # first-class observation tasks
+    visit_interval_ticks: int = 30  # minimum interval after a completed visit
+    visit_dwell_ticks: int = 1
 
     def __post_init__(self):
         if self.scope not in ("reference","global","local"):raise ValueError("invalid discovery scope")
@@ -18,7 +21,10 @@ class DiscoveryConfig:
         if type(self.period_ticks) is not int or self.period_ticks<1:raise ValueError("period_ticks must be positive")
         if type(self.duration_ticks) is not int or not 0<=self.duration_ticks<self.period_ticks:raise ValueError("require 0 <= duration_ticks < period_ticks")
         if any(type(v) is not bool for v in (self.memory,self.predict,self.explore)):raise ValueError("boolean discovery switches required")
-        if self.explore and self.scope!="local":raise ValueError("observation visits require local scope")
+        if (self.explore or self.active_visits) and self.scope!="local":raise ValueError("observation visits require local scope")
+        if type(self.active_visits) is not bool or (self.active_visits and self.explore):raise ValueError("choose active or idle-only visits")
+        if any(type(v) is not int or v<1 for v in (self.visit_interval_ticks,self.visit_dwell_ticks)):raise ValueError("positive visit interval and dwell required")
+        if self.active_visits and self.duration_ticks:raise ValueError("active visits use visit_dwell_ticks, not scheduled scan duration")
     @property
     def enabled(self):return self.scope!="reference"
     def to_dict(self):return asdict(self)
@@ -48,6 +54,9 @@ class ObservationTasks:
         self.records=0;self.contact_records=0;self.explore_moves=0
         self.ever_seen={rid:set() for rid in ids}
         self.last_scan={rid:set() for rid in ids}
+        self.targets={};self.visit_last={rid:{} for rid in ids};self.next_visit={rid:0 for rid in ids}
+        self.visit_remaining={};self.active_started=0;self.active_completed=0;self.active_moves=0;self.active_dwell=0
+        self.visit_counts={rid:0 for rid in ids};self.target_counts={};self.target_ids_by_worker={rid:set() for rid in ids}
 
     def sample(self,e,rid):
         r=e.robots[rid];rad=self.cfg.window//2
@@ -62,6 +71,7 @@ class ObservationTasks:
 
     def begin(self,e):
         self.blocked=set()
+        if self.cfg.active_visits:return  # observation is obtained at visits/contact only
         for rid,r in e.robots.items():
             if rid not in self.remaining:
                 if e.tick<self.next_due[rid]:continue
@@ -88,7 +98,7 @@ class ObservationTasks:
             r=e.robots[rid]
             if r.target is not None or rid in serviced or rid in self.blocked:
                 self.visit_goals.pop(rid,None);continue
-            if not r.stock:continue
+            if e._needs_refill(r):continue
             o=e.observation(rid)
             candidates=[s for s in o.sites if s.id in o.distances and o.distances[s.id]>0 and
                         max(abs(s.pos[0]-r.pos[0]),abs(s.pos[1]-r.pos[1]))>self.cfg.window//2]
@@ -104,10 +114,81 @@ class ObservationTasks:
                 e._event("observe_move",robot=rid,pos=r.pos,site=target.id)
             serviced.add(rid)
 
+    def attach_goals(self,e):
+        """Known table footprints (B0) or demand nodes (B-L); no demand read."""
+        if not self.cfg.active_visits:return
+        if not self.targets:
+            if e.cfg.profile=="bl":
+                self.targets={"OBS:"+s.id:{"kind":"site","cells":(s.pos,)} for s in e.sites.values()}
+            else:
+                remaining=set(e.tables);parts=[]
+                while remaining:
+                    start=min(remaining);remaining.remove(start);part={start};todo=[start]
+                    while todo:
+                        x,y=todo.pop()
+                        for q in ((x+1,y),(x-1,y),(x,y+1),(x,y-1)):
+                            if q in remaining:remaining.remove(q);part.add(q);todo.append(q)
+                    parts.append(tuple(sorted(part)))
+                self.targets={f"OBS:T{i+1:03d}":{"kind":"table","cells":part} for i,part in enumerate(parts)}
+        for key,v in self.targets.items():
+            if v["kind"]=="site":goals=tuple(p for p in v["cells"] if p not in e.grid.blocked)
+            else:
+                # Table perimeter and one extra cell beyond it (vantage points).
+                # Geometry/occupancy remain oracle in I2, never demand counts.
+                goals=tuple(sorted({(x+dx,y+dy) for x,y in v["cells"] for dx in range(-2,3) for dy in range(-2,3)
+                              if 0<abs(dx)+abs(dy)<=2 and 0<=x+dx<e.cfg.width and 0<=y+dy<e.cfg.height
+                              and (x+dx,y+dy) not in e.grid.blocked}))
+            e.goals[key]=goals
+            distances=[e.home_map[p] for p in goals if p in e.home_map]
+            if distances:e.home_distances[key]=min(distances)
+
+    def candidates(self,e,rid,distances):
+        if not self.cfg.active_visits or e.tick<self.next_visit[rid]:return []
+        last=self.visit_last[rid]
+        # Prioritize never visited, then stale targets; all candidates are
+        # visible to the allocation mechanism, including auction/token.
+        rows=[{"id":key,"kind":v["kind"],"cells":v["cells"],"distance":distances[key],
+               "last_visit_tick":last.get(key),
+               "age_ticks":e.tick-last[key] if key in last else e.tick+self.cfg.visit_interval_ticks}
+              for key,v in self.targets.items() if key in distances]
+        # Unvisited targets first, then those whose age meets the interval.
+        fresh=[q for q in rows if q["last_visit_tick"] is None]
+        return fresh or [q for q in rows if q["age_ticks"]>=self.cfg.visit_interval_ticks]
+
+    def rank(self,candidates,policy):
+        if policy in ("gr","gric"):
+            return sorted(candidates,key=lambda q:(-q["age_ticks"]/(1+q["distance"]+self.cfg.visit_dwell_ticks),q["id"]))
+        return sorted(candidates,key=lambda q:(q["last_visit_tick"] is not None,q["distance"],q["id"]))
+
+    def assigned(self,e,r,target):
+        if target not in self.targets:return
+        self.active_started+=1
+        e._event("observe_task_assign",robot=r.id,target=target,kind=self.targets[target]["kind"],stock=r.stock)
+
+    def arrived(self,e,r):
+        target=r.target
+        if target not in self.targets:return False
+        if r.id not in self.visit_remaining:
+            self.visit_remaining[r.id]=self.cfg.visit_dwell_ticks
+            e._event("observe_task_start",robot=r.id,target=target)
+        self.active_dwell+=1;self.visit_remaining[r.id]-=1
+        if self.visit_remaining[r.id]==0:
+            self.visit_remaining.pop(r.id)
+            self.started+=1;self.sample(e,r.id)
+            self.active_completed+=1;self.visit_counts[r.id]+=1
+            self.target_counts[target]=self.target_counts.get(target,0)+1
+            self.target_ids_by_worker[r.id].add(target)
+            self.visit_last[r.id][target]=e.tick
+            self.next_visit[r.id]=e.tick+self.cfg.visit_interval_ticks
+            e._event("observe_task_complete",robot=r.id,target=target,site_ids=sorted(self.last_scan[r.id]))
+            return True
+        return False
+
     def view(self,rid,tick):
         return {**self.cfg.to_dict(),"next_due_tick":self.next_due[rid],
                 "remaining_ticks":self.remaining.get(rid,0),"observing":rid in self.blocked,
-                "last_scan_site_ids":sorted(self.last_scan[rid]),"visit_goal":self.visit_goals.get(rid)}
+                "last_scan_site_ids":sorted(self.last_scan[rid]),"visit_goal":self.visit_goals.get(rid),
+                "next_visit_tick":self.next_visit[rid],"active_visit_remaining":self.visit_remaining.get(rid,0)}
 
     def metrics(self,e):
         n=len(e.sites)*len(e.robots)
@@ -115,6 +196,11 @@ class ObservationTasks:
         return {"observation_jobs_started":self.started,"observation_jobs_completed":self.completed,
                 "observation_robot_ticks":self.scan_robot_ticks,"observation_records":self.records,
                 "contact_observation_records":self.contact_records,"observation_visit_moves":self.explore_moves,
+                "active_observation_assignments":self.active_started,"active_observation_completed":self.active_completed,
+                "active_observation_moves":self.active_moves,"active_observation_dwell_ticks":self.active_dwell,
+                "active_observation_targets_visited":len(self.target_counts),"active_observation_target_count":len(self.targets),
+                "active_observation_worker_target_pairs":sum(map(len,self.target_ids_by_worker.values())),
+                "active_observation_per_worker":dict(self.visit_counts),"active_observation_per_target":dict(self.target_counts),
                 "demand_ever_observed_fraction":sum(map(len,self.ever_seen.values()))/n,
                 "demand_known_fraction":len(records)/n,
                 "mean_demand_age_ticks":sum(e.tick-row[2] for row in records)/len(records) if records else None}

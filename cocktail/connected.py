@@ -86,15 +86,14 @@ class ReservedMixin:
         super()._release(r)
 
     def _token_decide(self,r):
-        if not r.stock:self._set(r,HOME);return
+        if self._needs_refill(r):self._set(r,HOME);return
         o=self.observation(r.id)
-        candidates=[s for s in o.sites if s.count is not None and s.count>0 and s.id in o.distances]
-        for s in sorted(candidates,key=lambda s:(o.distances[s.id],s.id)):
-            owner=self.token.get(s.id)
+        for sid in self._token_candidates(r,o):
+            owner=self.token.get(sid)
             if owner is None:
-                if self._reserve(r,s.id):return
+                if self._reserve(r,sid):return
                 continue
-            if self.variant!='token_swap' or owner==r.id or owner in self.busy:continue
+            if self.variant!='token_swap' or owner==r.id or owner in self.busy or (self.observation_tasks is not None and owner in self.observation_tasks.visit_remaining):continue
             old=self.robots[owner]
             if len(self.paths[owner])<=1:continue # already arrived / service imminent
             # Plan a replacement for the displaced agent first, then a route
@@ -104,16 +103,16 @@ class ReservedMixin:
             retreat=self._path(owner,[self.parking[owner]],tmp)
             if retreat is None:self.swap_rollbacks+=1;continue
             tmp[owner]=retreat
-            new=self._path(r.id,self.goals[s.id],tmp)
+            new=self._path(r.id,self.goals[sid],tmp)
             if new is None or len(new)>=len(self.paths[owner]):self.swap_rollbacks+=1;continue
             tmp[r.id]=new
             if conflicts(tmp):self.swap_rollbacks+=1;continue
             self._commit_path(owner,retreat);self._commit_path(r.id,new)
             # Use base release because moving path has already been safely replaced.
             Normalized._release(self,old)
-            Normalized._set(self,r,s.id)
-            self.token[s.id]=r.id;self.token_updates+=1;self.swaps+=1
-            self._event('handover',site=s.id,old=owner,new=r.id,owner='shared_token');return
+            Normalized._set(self,r,sid)
+            self.token[sid]=r.id;self.token_updates+=1;self.swaps+=1
+            self._event('handover',site=sid,old=owner,new=r.id,owner='shared_token');return
 
     def _at_service(self,r):
         return super()._at_service(r) and len(self.paths[r.id])==1
@@ -137,7 +136,11 @@ class ReservedMixin:
             if rid in serviced:assert len(path)==1
             if len(path)>1:
                 r.pos=path[1];self.paths[rid]=path[1:]
-                if r.pos!=prev[rid]:r.distance+=1;self._event('move',robot=rid,pos=r.pos)
+                if r.pos!=prev[rid]:
+                    r.distance+=1;self._event('move',robot=rid,pos=r.pos)
+                    if self._active_observation(r.target):
+                        self.observation_tasks.active_moves+=1
+                        self._event('observe_task_move',robot=rid,target=r.target,pos=r.pos)
                 else:self._event('reserved_wait',robot=rid,pos=r.pos)
         assert len(set(r.pos for r in self.robots.values()))==len(prev)
         assert not any(self.robots[a].pos==prev[b] and self.robots[b].pos==prev[a] for a in prev for b in prev if a<b)

@@ -18,6 +18,8 @@ LAYOUT=json.dumps([dict(id="BarA",x=1,y=1,width=2,height=2),dict(id="BarB",x=17,
 # Kitchen IDs must begin with K.
 LAYOUT=LAYOUT.replace("BarA","KA").replace("BarB","KB")
 CASES={
+ "active_observation":("13",dict(seconds=20,robots=2,guests=8,capacity=3,refill_threshold=0,window=5,visit_interval_s=5),None),
+ "active_reserved":("13",dict(profile="bl",policy="token_swap",planner="upstream_st_astar",seconds=20,robots=2,capacity=5,refill_threshold=2,window=3,visit_interval_s=5),None),
  "discovery_local":("12",dict(profile="bl",seconds=15,seed_count=1,windows_json="[3,9]",include_visits=True,policies_json='["nearest","gric","token_swap","cbaa_adapt"]'),None),
  "discovery_duration":("12",dict(profile="b0_mobile",seconds=12,seed_count=1,windows_json="[5]",period_ticks=4,duration_ticks=2,memory=False,include_visits=True,policies_json='["nearest","gric"]'),None),
  "ablation_all":("11",dict(seconds=20,seed_count=1,robots=3),None),
@@ -56,7 +58,7 @@ CASES={
 }
 GROUPS={
  "setup-interactive":["spatial_mapping","spatial_local","spatial_known","spatial_oracle","setup","interactive_default","interactive_changed","interactive_stationary","interactive_bad_layout"],
- "baseline":["discovery_local","discovery_duration","baseline_default","baseline_both","baseline_subset","ablation_all","ablation_changed"],
+ "baseline":["active_observation","active_reserved","discovery_local","discovery_duration","baseline_default","baseline_both","baseline_subset","ablation_all","ablation_changed"],
  "scale":["scale_default","scale_changed"],
  "data":["drinks_empty","drinks_csv","observations_default","observations_local","analysis_default","analysis_csv"],
  "objects":["objects_default","objects_bl","objects_b0","objects_invalid"],
@@ -159,6 +161,11 @@ def execute(name):
             assert len(kitchens)==len(ns["cfg"].kitchen_specs)
             if ns["move_kitchen"]:assert next(k for k in kitchens if k["id"]==ns["kitchen_id"])["x"]==ns["new_x"]
             if ns["persist_sqlite"]:assert list((run/"status").rglob("*.sqlite3"))
+        if prefix=="13":
+            assert ns["metrics"]["active_observation_completed"]>0
+            assert ns["metrics"]["active_observation_moves"]>0
+            assert all(ev["stock"]<=ns["refill_threshold"] for ev in ns["events"] if ev["type"]=="refill_intent")
+            ns["show_frame"](len(ns["frames"])-1,ns["ids"][-1])
         if prefix=="12":
             assert ns["audit"]["expected"]==ns["audit"]["completed"] and ns["audit"]["failed"]==0
             assert ns["audit"]["bl_arrivals_matched"] is not False

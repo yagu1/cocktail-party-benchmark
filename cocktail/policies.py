@@ -15,12 +15,12 @@ def rate_score(delivered, expected, capacity, travel_ticks, ignore_capacity=Fals
 
 class Policy:
     def __init__(self,name,rng,dt=1.,random_visit=.5): self.name=name; self.rng=rng; self.dt=dt; self.random_visit=random_visit
-    def choose(self,o):
-        if o.robot.stock==0: return HOME if o.home_distance is not None else WAIT
+    def choose(self,o,refill_threshold=None):
+        if o.robot.stock<=(refill_threshold if refill_threshold is not None else 0): return HOME if o.home_distance is not None else WAIT
         reachable=[s for s in o.sites if s.id in o.distances and s.id in o.home_distances]
-        if not reachable: return HOME if o.home_distance not in (None,0) else WAIT
+        if not reachable: return HOME if refill_threshold is None and o.home_distance not in (None,0) else WAIT
         if self.name=='random':
-            if o.delivered_trip>0 and o.home_distance not in (None,0) and self.rng.random()>=self.random_visit: return HOME
+            if refill_threshold is None and o.delivered_trip>0 and o.home_distance not in (None,0) and self.rng.random()>=self.random_visit: return HOME
             return self.rng.choice(reachable).id
         if self.name=='sweep':  # deterministic cyclic sweep, NOT original CAS reproduction
             keys=[s.id for s in reachable]; return keys[(keys.index(o.last_site)+1)%len(keys)] if o.last_site in keys else keys[0]
@@ -30,7 +30,7 @@ class Policy:
             return WAIT
         if self.name not in ('gr','gric'): return WAIT
         # For the delivery adaptation, y is delivered since leaving home; remaining payload = C-y.
-        best=HOME if o.home_distance is not None and o.delivered_trip>0 else WAIT
+        best=HOME if refill_threshold is None and o.home_distance is not None and o.delivered_trip>0 else WAIT
         best_score=o.delivered_trip/max(1,ceil(o.home_distance/o.speed)+1) if best==HOME else 0.
         for s in reachable:
             if s.estimate is None:continue

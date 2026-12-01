@@ -52,7 +52,7 @@ def make_engine(cfg,profile,policy,planner,human=None):
     return cls(cfg,policy)
 
 
-def run_trial(cfg,profile,policy,planner,case,information,human=None):
+def run_trial(cfg,profile,policy,planner,case,information,human=None,event_sink=None):
     """Returns result row and actual task-observation samples (operator audit only)."""
     cfg=replace(cfg,information=information)
     e=make_engine(cfg,profile,policy,planner,human)
@@ -97,6 +97,9 @@ def run_trial(cfg,profile,policy,planner,case,information,human=None):
                        first_request_sd_s=statistics.pstdev(times) if times else None,
                        first_request_peak_10s=max(Counter(int(t//10) for t in times).values(),default=0),
                        initial_glass_mode=cfg.initial_glass.mode)
+        if event_sink is not None:
+            for event in e.events:
+                if event["type"].startswith("observe_task_") or event["type"]=="refill_intent":event_sink(event)
         return row,probes
     finally:e.close()
 

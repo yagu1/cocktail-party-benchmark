@@ -90,8 +90,14 @@ class ActionModel:
     def update(self,observation,capabilities):
         allowed=["WAIT"]
         if "move" in capabilities:
+            threshold=observation.get("refill_threshold")
+            stock=observation.get("robot",{}).get("stock",0)
+            if threshold is not None and stock<=threshold:
+                if "refill" in capabilities and observation.get("home_distance") is not None:allowed.append("HOME")
+                self.allowed=tuple(allowed);return
             allowed.extend(q['id'] for q in (observation.get('spatial') or {}).get('frontiers',[]))
-            if "refill" in capabilities and observation.get("home_distance") is not None:
+            allowed.extend(q['id'] for q in (observation.get('discovery') or {}).get('active_candidates',[]))
+            if threshold is None and "refill" in capabilities and observation.get("home_distance") is not None:
                 allowed.append("HOME")
             if "serve" in capabilities and observation.get("robot",{}).get("stock",0)>0:
                 # Only use known site records; prior/unobserved demand is not a confirmed zero.

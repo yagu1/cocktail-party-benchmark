@@ -225,6 +225,7 @@ class MobileMixin:
             d,_=self.grid.paths(p)
             for q,v in d.items():self.home_map[q]=min(v,self.home_map.get(q,v))
         self.home_distances={k:min(self.home_map[p] for p in ps if p in self.home_map) for k,ps in self.goals.items() if any(p in self.home_map for p in ps)}
+        if self.observation_tasks is not None:self.observation_tasks.attach_goals(self)
         if hasattr(self,'resgrid'):self.resgrid=GridWorld(self.cfg.width,self.cfg.height,self.grid.blocked)
 
     def observation(self,rid):
@@ -233,16 +234,19 @@ class MobileMixin:
         if self.worker_maps:return o
         # A rate policy requires an estimated return path; temporary isolation
         # is represented as an unavailable candidate, not a fictitious distance.
-        return replace(o,distances={k:v for k,v in o.distances.items() if k in self.home_distances})
+        return replace(o,distances={k:v for k,v in o.distances.items() if k in self.home_distances or self._active_observation(k)})
 
     def _rate(self,r):
         # If the station is temporarily fully occupied, loaded robots can still
         # wait safely rather than divide by a missing home distance.
-        if not self.worker_maps and r.stock and self.observation(r.id).home_distance is None:return 'WAIT'
+        if not self.worker_maps and self.observation(r.id).home_distance is None:
+            if self.cfg.refill_threshold is None and not self.cfg.discovery.active_visits:
+                if r.stock:return "WAIT"
+            elif self._needs_refill(r) or not self.cfg.discovery.active_visits:return "WAIT"
         return super()._rate(r)
 
     def _token_decide(self,r):
-        if not self.home and not r.stock:return
+        if not self.home and self._needs_refill(r):return
         return super()._token_decide(r)
 
     def _move(self,order,serviced):
@@ -310,7 +314,11 @@ class MobileMixin:
                 if rid in serviced:assert len(path)==1
                 if len(path)>1:
                     r.pos=path[1];self.paths[rid]=path[1:]
-                    if r.pos!=previous[rid]:r.distance+=1;self._event('move',robot=rid,pos=r.pos)
+                    if r.pos!=previous[rid]:
+                        r.distance+=1;self._event('move',robot=rid,pos=r.pos)
+                        if self._active_observation(r.target):
+                            self.observation_tasks.active_moves+=1
+                            self._event('observe_task_move',robot=rid,target=r.target,pos=r.pos)
                     else:self._event('reserved_wait',robot=rid,pos=r.pos)
         else:
             super()._move(order,serviced)

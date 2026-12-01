@@ -63,16 +63,20 @@ class Normalized(Engine):
     def _set(self,r,target):
         if target!=WAIT:
             r.target=target; self._event('intent',robot=r.id,target=target,owner='local_agent')
+            if target==HOME and self.cfg.refill_threshold is not None:self._event('refill_intent',robot=r.id,stock=r.stock,threshold=self.cfg.refill_threshold)
+            if self._active_observation(target):self.observation_tasks.assigned(self,r,target)
             if not self.worker_maps:
                 for repo in self.peer_records.values(): repo[r.id]=self._peer(r)
     def _rate(self,r):
-        if not r.stock:
+        if self._needs_refill(r):
             if self.worker_maps:
                 o=self.observation(r.id)
                 return HOME if o.home_distance is not None else self._frontier(r,o)
             return HOME
         o=self.observation(r.id); dt=self.cfg.dt; tm=self.timing; y=r.delivered_trip
-        best=HOME if y and o.home_distance else WAIT
+        candidates=self._active_candidates(r,o)
+        if candidates:return candidates[0]['id']
+        best=HOME if self.cfg.refill_threshold is None and y and o.home_distance else WAIT
         bestv=y/(o.home_distance*dt+y*tm.load_s) if best==HOME else 0.
         if self.variant=='nearest':
             sites=[s for s in o.sites if s.count is not None and s.count>0 and s.id in o.distances]
@@ -95,20 +99,26 @@ class Normalized(Engine):
         if self.token.get(r.target)==r.id:
             del self.token[r.target]; self.token_updates+=1
         r.target=None; r.blocked=0
+        if self.observation_tasks is not None:self.observation_tasks.visit_remaining.pop(r.id,None)
         if not self.worker_maps:
             for repo in self.peer_records.values():repo[r.id]=self._peer(r)
+    def _token_candidates(self,r,o):
+        visits=[q['id'] for q in self._active_candidates(r,o)]
+        services=[s.id for s in sorted((s for s in o.sites if s.count is not None and s.count>0 and s.id in o.distances),key=lambda s:(o.distances[s.id],s.id))]
+        return visits+services
+
     def _token_decide(self,r):
-        if not r.stock:self._set(r,HOME);return
+        if self._needs_refill(r):self._set(r,HOME);return
         o=self.observation(r.id)
-        candidates=[s for s in o.sites if s.count is not None and s.count>0 and s.id in o.distances]
-        for s in sorted(candidates,key=lambda s:(o.distances[s.id],s.id)):
-            owner=self.token.get(s.id)
-            if owner is None:self._reserve(r,s.id);return
-            if self.variant!='token_swap' or owner==r.id or owner in self.busy:continue
+        candidates=self._token_candidates(r,o)
+        for sid in candidates:
+            owner=self.token.get(sid)
+            if owner is None:self._reserve(r,sid);return
+            if self.variant!='token_swap' or owner==r.id or owner in self.busy or (self.observation_tasks is not None and owner in self.observation_tasks.visit_remaining):continue
             peer=self.robots[owner]
-            if o.distances[s.id]+1<self._distance(peer,s.id):
-                self._release(peer);self._reserve(r,s.id);self.swaps+=1
-                self._event('handover',site=s.id,old=owner,new=r.id);return
+            if o.distances[sid]+1<self._distance(peer,sid):
+                self._release(peer);self._reserve(r,sid);self.swaps+=1
+                self._event('handover',site=sid,old=owner,new=r.id);return
     def _move(self,order,serviced):
         if self.worker_maps:return self._local_move(order,serviced,self._release,astar)
         self._sense();occupied={r.pos for r in self.robots.values()};claimed=set()
@@ -119,6 +129,9 @@ class Normalized(Engine):
             if path and path[0] not in claimed:
                 r.pos=path[0];claimed.add(r.pos);r.distance+=1;r.blocked=0
                 self._event('move',robot=rid,pos=r.pos)
+                if self._active_observation(r.target):
+                    self.observation_tasks.active_moves+=1
+                    self._event('observe_task_move',robot=rid,target=r.target,pos=r.pos)
             elif r.pos not in self.goals[r.target]:
                 r.blocked+=1;self.conflicts+=1
                 if r.blocked>=self.cfg.block_limit:self._release(r)
@@ -153,6 +166,9 @@ class Normalized(Engine):
             r=self.robots[rid];target=r.target
             if not self._at_service(r):continue
             serviced.add(rid)
+            if self._active_observation(target):
+                if self.observation_tasks.arrived(self,r):self._release(r)
+                continue
             if rid not in self.busy:
                 n=r.capacity-r.stock if target==HOME else min(r.stock,len(self.sites[target].queue))
                 if n==0:

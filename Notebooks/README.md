@@ -28,3 +28,5 @@ Each experimental execution creates a fresh timestamped output directory. Set fo
 - [11_Information_Ablation.ipynb](https://colab.research.google.com/github/yagu1/cocktail-party-benchmark/blob/main/Notebooks/11_Information_Ablation.ipynb) — I0/I1 paired experiment for seven policies, independent position/stock/intent visibility, local peer radius, exogenous B-L arrival and negative-control checks. Default map and demand are global.
 
 - [12_Demand_Discovery.ipynb](https://colab.research.google.com/github/yagu1/cocktail-party-benchmark/blob/main/Notebooks/12_Demand_Discovery.ipynb) — explicit global/local scans, observation windows, optional exploration and initial-only glass randomization.
+
+- [13_Active_Observation.ipynb](https://colab.research.google.com/github/yagu1/cocktail-party-benchmark/blob/main/Notebooks/13_Active_Observation.ipynb) — actual observation task trajectories and refill threshold; Notebook 12 compares C2 active visits with passive and idle-only conditions.

@@ -61,3 +61,9 @@ See [SPATIAL_MODEL.md](SPATIAL_MODEL.md).
 - [x] Scheduled global/local demand scans, variable windows, memory/age, optional scan visits and initial-only glass randomization.
 - [ ] Agent-selected sensing actions and reservation-aware observation visits.
 - [ ] Independent target-location information (I3).
+
+## Active observation
+
+- [x] Known table/node observation targets, actual travel and dwell, native seven-policy allocation adapters.
+- [x] Independent remaining-stock refill threshold and replay Notebook 13.
+- [ ] Joint task utility (observation vs service), adaptive visit timing and communication; compare same action budgets.

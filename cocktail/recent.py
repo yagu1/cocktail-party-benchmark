@@ -22,13 +22,17 @@ class AuctionNormalized(Normalized):
             self.auction_tick=self.tick
             utilities={}
             for rid,robot in self.robots.items():
-                if robot.target is not None or rid in self.busy or not robot.stock or self._observing(rid):continue
+                if robot.target is not None or rid in self.busy or self._needs_refill(robot) or self._observing(rid):continue
                 o=self.observation(rid)
                 # Observed active intents are treated as unavailable sites.
                 # Both auction variants use this identical commitment convention.
                 active={p.target for p in o.peers if p.id!=rid and p.target is not None}
                 utilities[rid]={s.id:1/(1+o.distances[s.id]*self.cfg.dt+self.timing.serve_s)
                                 for s in o.sites if s.count is not None and s.count>0 and s.id in o.distances and s.id not in active}
+                visits=[q for q in self._active_candidates(robot,o) if q['id'] not in active]
+                if visits:
+                    # Due observation task tier, then native bid/consensus ranking.
+                    utilities[rid]={q['id']:1/(1+q['distance']*self.cfg.dt+self.cfg.discovery.visit_dwell_ticks*self.cfg.dt) for q in visits}
             self.plan,trace,ok=coordinate(utilities,self.variant=='acalm_adapt',self.max_rounds)
             if utilities:
                 self.auctions+=1;self.unconverged+=not ok
@@ -37,7 +41,7 @@ class AuctionNormalized(Normalized):
                 for recipient,b in trace:
                     self._event('auction_message',sender=b.agent,receiver=recipient,site=b.site,bid=b.value,round=b.round)
                 for rid,target in self.plan.items():self._event('auction_commit',robot=rid,site=target,owner='local_consensus')
-        return HOME if not r.stock else self.plan.get(r.id,WAIT)
+        return HOME if self._needs_refill(r) else self.plan.get(r.id,WAIT)
     def metrics(self):
         m=super().metrics()
         m.update(auction_messages=self.message_count,auction_epochs=self.auctions,auction_rounds=self.round_count,auction_unconverged=self.unconverged)

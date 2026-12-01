@@ -48,7 +48,8 @@ class StatusRegistry:
         workers={}
         for rid,r in e.robots.items():
             busy=rid in getattr(e,"busy",{})
-            if e._observing(rid): status="observing"
+            if e._observing(rid) or (e.observation_tasks is not None and rid in e.observation_tasks.visit_remaining): status="observing"
+            elif e._active_observation(r.target):status="moving_to_observe"
             elif busy: status="loading" if r.target=="HOME" else "serving"
             elif r.target is not None: status="at_destination" if r.pos in e.goals.get(r.target,()) else "moving"
             elif rid in getattr(e,"idle_goals",{}): status="patrolling"
