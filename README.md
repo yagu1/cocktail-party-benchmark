@@ -51,3 +51,5 @@ See [Kitchen and object status API](docs/OBJECT_STATUS_API.md) and [challenge ca
 ## Composable workers
 
 [Worker Model](docs/WORKER_MODEL.md) separates physical embodiment, roles, capabilities, authority, observed demand/resources, communication and decisions. SimulationSession supports command-driven, algorithm-driven and injected LLM decisions with optional nonphysical coordinators and independent SQLite actor audits. Existing seven algorithms remain native reference adapters. See Notebook 09.
+
+Notebook parameter execution audit: [workflow](https://github.com/yagu1/cocktail-party-benchmark/actions/workflows/notebook-audit.yml), [instructions](Notebooks/README.md). CPU audit and real Colab/GPU validation are distinguished.

@@ -16,3 +16,9 @@ Gated LLMs may require accepting their terms and HF_TOKEN; this is unrelated to 
 - [08_Object_Status.ipynb](https://colab.research.google.com/github/yagu1/cocktail-party-benchmark/blob/main/Notebooks/08_Object_Status.ipynb) — configure B-L/B0/B0-mobile kitchen layouts; inspect per-object getters, setters and SQLite. 01/02 also accept optional kitchen layout JSON.
 
 - [09_Worker_Decisions.ipynb](https://colab.research.google.com/github/yagu1/cocktail-party-benchmark/blob/main/Notebooks/09_Worker_Decisions.ipynb) — same WorkerModel with native/algorithm/command/mock-LLM decision configurations, nonphysical coordinator, independent actor audit. Notebook 06 contains an optional actual GPU LLM adapter.
+
+## Parameter audit
+
+Notebook cells are exercised by the [Notebook parameter audit](https://github.com/yagu1/cocktail-party-benchmark/actions/workflows/notebook-audit.yml), with default and changed parameter sets, invalid settings, output assertions, reruns and plots. Run locally: `python -m pip install -e '.[notebooks]' ipython matplotlib-inline` then `python scripts/audit_notebooks.py`. It uses real CPU simulator code; Notebook 06 uses a deterministic mock backend only. Colab browser widgets, Drive mounting, actual GPU and gated weights remain separate validation tasks.
+
+Each experimental execution creates a fresh timestamped output directory. Set forms before executing the run cell; re-run the configuration cell before changing conditions. For 08, re-run configuration to start a fresh session. Mobile requires astar or upstream_st_astar; custom worker decisions cannot use native token/auction commitment protocols. The analysis notebook preserves recorded condition fingerprints and warns when older CSVs lack them. Notebook 04 remains an import-only placeholder for typed inventory.

@@ -30,3 +30,9 @@ See [CHALLENGE_CATALOG.md](CHALLENGE_CATALOG.md) and [OBJECT_STATUS_API.md](OBJE
 - [ ] Validate actual LLM backends and compare equivalent information/authority conditions. Mock backend tests are not model evaluations.
 
 See [WORKER_MODEL.md](WORKER_MODEL.md).
+
+## Notebook validation
+
+- [x] Add executable CPU notebook audit, parameter overrides, expected rejection tests, output invariants and distinct run directories.
+- [ ] Inspect CI results; fix any failures before claiming successful validation.
+- [ ] Test Colab browser/Drive integration and actual GPU models separately.
