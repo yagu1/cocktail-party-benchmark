@@ -11,3 +11,5 @@ WorkerModel is a composition, not a subclass of physical Robot. Keep capability,
 Never use EnvironmentMap or true Grid to compute a restricted worker's path, reachability, distances or target location. Use WorkerMap and scoped packets; truth is only the physical execution gate. Preserve oracle regression behavior. Unsupported protocols must fail explicitly. See docs/SPATIAL_MODEL.md.
 
 Information ablation must preserve a matched I0 and distinguish task telemetry from commitment/protocol and execution information. Mask unknown fields as null with known_fields; do not silently substitute an algorithm or conflate missing data with zero. See docs/INFORMATION_ABLATION.md.
+
+InitialGlassConfig applies only at initialization; always restore full glasses after delivery or self-refill. I2 must not read hidden demand outside explicit observation or contact. See docs/DEMAND_DISCOVERY.md.

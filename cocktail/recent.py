@@ -22,13 +22,13 @@ class AuctionNormalized(Normalized):
             self.auction_tick=self.tick
             utilities={}
             for rid,robot in self.robots.items():
-                if robot.target is not None or rid in self.busy or not robot.stock:continue
+                if robot.target is not None or rid in self.busy or not robot.stock or self._observing(rid):continue
                 o=self.observation(rid)
                 # Observed active intents are treated as unavailable sites.
                 # Both auction variants use this identical commitment convention.
                 active={p.target for p in o.peers if p.id!=rid and p.target is not None}
                 utilities[rid]={s.id:1/(1+o.distances[s.id]*self.cfg.dt+self.timing.serve_s)
-                                for s in o.sites if s.count>0 and s.id in o.distances and s.id not in active}
+                                for s in o.sites if s.count is not None and s.count>0 and s.id in o.distances and s.id not in active}
             self.plan,trace,ok=coordinate(utilities,self.variant=='acalm_adapt',self.max_rounds)
             if utilities:
                 self.auctions+=1;self.unconverged+=not ok

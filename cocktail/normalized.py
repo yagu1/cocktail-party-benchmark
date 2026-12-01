@@ -75,10 +75,10 @@ class Normalized(Engine):
         best=HOME if y and o.home_distance else WAIT
         bestv=y/(o.home_distance*dt+y*tm.load_s) if best==HOME else 0.
         if self.variant=='nearest':
-            sites=[s for s in o.sites if s.count>0 and s.id in o.distances]
+            sites=[s for s in o.sites if s.count is not None and s.count>0 and s.id in o.distances]
             return min(sites,key=lambda s:(o.distances[s.id],s.id)).id if sites else (self._frontier(r,o) if self.worker_maps else WAIT)
         for s in o.sites:
-            if s.id not in o.distances or s.id not in o.home_distances:continue
+            if s.estimate is None or s.id not in o.distances or s.id not in o.home_distances:continue
             trip=o.distances[s.id]*dt
             expected=max(0,s.estimate+s.rate_est*trip-earmarked_units(o.peers,r.id,s.id))
             if expected<=0:continue
@@ -100,7 +100,7 @@ class Normalized(Engine):
     def _token_decide(self,r):
         if not r.stock:self._set(r,HOME);return
         o=self.observation(r.id)
-        candidates=[s for s in o.sites if s.count>0 and s.id in o.distances]
+        candidates=[s for s in o.sites if s.count is not None and s.count>0 and s.id in o.distances]
         for s in sorted(candidates,key=lambda s:(o.distances[s.id],s.id)):
             owner=self.token.get(s.id)
             if owner is None:self._reserve(r,s.id);return
@@ -128,13 +128,14 @@ class Normalized(Engine):
     def step(self,actions=None):
         if self.tick>=self.cfg.steps:return self.metrics()
         self.last_events=[];self._sense();order=self._order();tm=self.timing;dt=self.cfg.dt
+        self._begin_observation_tasks()
         runtime=self.worker_runtime
         if runtime is not None:
             if actions:raise ValueError("normalized engine requires worker commands instead of legacy actions")
             runtime.begin_tick()
         for rid in order:
             r=self.robots[rid]
-            if r.target is None and rid not in self.busy:
+            if r.target is None and rid not in self.busy and not self._observing(rid):
                 if runtime is not None and not runtime.uses_native(rid):
                     target=runtime.choose(rid)
                     # The observation/action model is not the execution gate.
@@ -147,14 +148,16 @@ class Normalized(Engine):
                     if self.variant.startswith('token'):self._token_decide(r)
                     else:self._set(r,self._rate(r))
                     if runtime is not None:runtime.record_native(rid,r.target)
-        serviced=set()
+        serviced=set(self.observation_tasks.blocked) if self.observation_tasks is not None else set()
         for rid in order:
             r=self.robots[rid];target=r.target
             if not self._at_service(r):continue
             serviced.add(rid)
             if rid not in self.busy:
                 n=r.capacity-r.stock if target==HOME else min(r.stock,len(self.sites[target].queue))
-                if n==0:self._release(r);continue
+                if n==0:
+                    if target!=HOME:self._observe_contact(rid,self.sites[target])
+                    self._release(r);continue
                 self.busy[rid]=[tm.ticks(tm.load_s if target==HOME else tm.serve_s,dt),n]
             b=self.busy[rid];b[0]-=1
             if b[0]>0:continue
@@ -167,6 +170,7 @@ class Normalized(Engine):
                     self.total_wait_completed+=self.tick+1-started
                     self._event('serve',robot=rid,site=target,request=qid,wait_ticks=self.tick+1-started)
                     if self.cfg.profile=='b0':s.volume=1.
+                self._observe_contact(rid,s)
             b[1]-=1
             if b[1]>0 and (target==HOME or self.sites[target].queue):b[0]=tm.ticks(tm.load_s if target==HOME else tm.serve_s,dt)
             else:
@@ -174,6 +178,7 @@ class Normalized(Engine):
                 if target==HOME:r.refills+=1;self._record_supply(r.pos,0,visit=True)
                 else:r.last_site=target
                 self._release(r)
+        self._observation_visits(order,serviced)
         self._move(order,serviced)
         completed=sum(e['type']=='serve' for e in self.last_events)
         self.wait_ticks+=sum(len(s.queue) for s in self.sites.values())+completed

@@ -15,3 +15,5 @@ Spatial knowledge is now an explicit configuration axis: oracle, known_static, l
 ## Independent peer telemetry (I1)
 
 `InformationConfig` controls peer position, stock and intent independently (`reference/local/hidden`), with explicit unknown-field metadata. I1 is scoped to task selection in oracle/global-demand conditions; it does not remove physical occupancy, shared commitment or explicit coordinator reports. See [INFORMATION_ABLATION.md](INFORMATION_ABLATION.md).
+
+I2 distinguishes known target positions from unknown demand; explicit scans update worker memory. See [DEMAND_DISCOVERY.md](DEMAND_DISCOVERY.md).

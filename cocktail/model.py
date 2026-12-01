@@ -3,6 +3,7 @@ from collections import deque
 from pathlib import Path
 import json, math, random, re
 from .information import InformationConfig
+from .discovery import DiscoveryConfig, InitialGlassConfig
 
 Pos = tuple[int, int]
 
@@ -76,6 +77,8 @@ class Config:
     map_mode: str = 'oracle'  # oracle, known_static, local, mapping
     map_radius: int = 4       # Manhattan sensor radius in cells
     information: InformationConfig = InformationConfig()
+    discovery: DiscoveryConfig = DiscoveryConfig()
+    initial_glass: InitialGlassConfig = InitialGlassConfig()
 
     @property
     def kitchen_specs(self):
@@ -86,6 +89,14 @@ class Config:
                             self.kitchen_width,self.kitchen_height),)
 
     def __post_init__(self):
+        for name,cls in (("discovery",DiscoveryConfig),("initial_glass",InitialGlassConfig)):
+            value=getattr(self,name)
+            if isinstance(value,dict):object.__setattr__(self,name,cls(**value))
+            if not isinstance(getattr(self,name),cls):raise ValueError(f"invalid {name}")
+        if self.discovery.enabled and (self.map_mode!="oracle" or self.observation!="global"):
+            raise ValueError("I2 discovery requires oracle map and global peer reference; demand is independently sensed")
+        if self.profile=="bl" and self.initial_glass.mode!="reference":
+            raise ValueError("B-L has no initial glass state")
         if isinstance(self.information,dict):object.__setattr__(self,'information',InformationConfig(**self.information))
         if not isinstance(self.information,InformationConfig):raise ValueError('information must be InformationConfig or a dictionary')
         if self.information.restricted and (self.map_mode!='oracle' or self.observation!='global'):
@@ -149,10 +160,10 @@ class Robot:
 class SiteView:
     id: str
     pos: Pos
-    count: int
-    observed_tick: int
+    count: int | None
+    observed_tick: int | None
     source: str
-    estimate: float
+    estimate: float | None
     rate_est: float
 
 @dataclass(frozen=True)
@@ -178,8 +189,10 @@ class Observation:
     speed: int
     profile: str
     spatial: dict | None = None
+    discovery: dict | None = None
     def as_dict(self):
         result=asdict(self)
+        if self.discovery is None:result.pop('discovery')
         if self.spatial is None:result.pop('spatial')  # preserve reference observation schema
         for peer in (result['robot'],*result['peers']):
             if peer['known_fields'] is None:peer.pop('known_fields')

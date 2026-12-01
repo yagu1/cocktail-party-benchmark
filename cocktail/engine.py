@@ -7,6 +7,7 @@ from .memory import Memory
 from .policies import Policy, HOME, WAIT
 from .spatial import EnvironmentMap, WorkerMap, parse_waypoint
 from .information import mask_peers
+from .discovery import ObservationTasks, initial_volumes
 
 class Engine:
     def __init__(self,cfg:Config):
@@ -62,6 +63,8 @@ class Engine:
         self.robots={f'R{i+1:03d}':Robot(f'R{i+1:03d}',free[i],cfg.capacity,cfg.capacity) for i in range(cfg.robots)}
         self._init_worker_maps()
         self.memories={r:Memory() for r in self.robots}; self.peer_records={r:{} for r in self.robots}
+        if cfg.profile=='b0':initial_volumes(cfg.initial_glass,self.sites,cfg.seed)
+        self.observation_tasks=ObservationTasks(cfg.discovery,self.robots) if cfg.discovery.enabled else None
         self.policies={r:Policy(cfg.policy,random.Random(cfg.seed+30011+i),cfg.dt,cfg.random_visit) for i,r in enumerate(self.robots)}
         # For static geometry, distances for each possible service cell can be computed once.
         self.home_map={}
@@ -181,12 +184,13 @@ class Engine:
             return
         for r in self.robots.values():
             visible=lambda p: cfg.observation=='global' or abs(p[0]-r.pos[0])+abs(p[1]-r.pos[1])<=cfg.radius
-            rows=[(s.id,len(s.queue),self.tick,r.id) for s in self.sites.values() if visible(s.pos)]
-            self.memories[r.id].update(rows); packets[r.id]=rows
+            if self.observation_tasks is None:
+                rows=[(s.id,len(s.queue),self.tick,r.id) for s in self.sites.values() if visible(s.pos)]
+                self.memories[r.id].update(rows);packets[r.id]=rows
             for other in self.robots.values():
                 if visible(other.pos) or other.id==r.id or cfg.observation=='local_sync':
                     self.peer_records[r.id][other.id]=self._peer(other)
-        if cfg.observation=='local_sync':
+        if cfg.observation=='local_sync' and self.observation_tasks is None:
             rows=[row for packet in packets.values() for row in packet]
             for m in self.memories.values():m.update(rows)
         # Local-only mode exposes only currently observed peers (not hidden or stale intentions).
@@ -199,7 +203,8 @@ class Engine:
             return self.worker_maps[rid].observation(r,self.cfg.profile,self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.speed)
         dist,_=self.grid.paths(r.pos)
         ds={k:min(dist[p] for p in ps if p in dist) for k,ps in self.goals.items() if any(p in dist for p in ps)}
-        return Observation(self.tick,self._peer(r),r.capacity,r.delivered_trip,r.last_site,self.memories[rid].views(self.sites.values(),self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.profile),mask_peers(self.peer_records[rid].values(),self._peer(r),self.cfg.information),{k:v for k,v in ds.items() if k!=HOME},self.home_distances.copy(),ds.get(HOME),self.cfg.speed,self.cfg.profile)
+        sites=(self.memories[rid].discovery_views(self.sites.values(),self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.profile,self.cfg.discovery.predict) if self.observation_tasks is not None else self.memories[rid].views(self.sites.values(),self.tick,self.cfg.lambda_est,self.cfg.dt,self.cfg.profile))
+        return Observation(self.tick,self._peer(r),r.capacity,r.delivered_trip,r.last_site,sites,mask_peers(self.peer_records[rid].values(),self._peer(r),self.cfg.information),{k:v for k,v in ds.items() if k!=HOME},self.home_distances.copy(),ds.get(HOME),self.cfg.speed,self.cfg.profile,discovery=self.observation_tasks.view(rid,self.tick) if self.observation_tasks is not None else None)
     def get_environment_map(self):
         return self.environment_map.snapshot(self)
 
@@ -210,6 +215,18 @@ class Engine:
         m=WorkerMap(self.cfg.width,self.cfg.height,'oracle')
         m.ingest(self.environment_map.oracle(self,rid))
         return m.snapshot()
+
+    def _begin_observation_tasks(self):
+        if self.observation_tasks is not None:self.observation_tasks.begin(self)
+
+    def _observing(self,rid):
+        return self.observation_tasks is not None and rid in self.observation_tasks.blocked
+
+    def _observe_contact(self,rid,site):
+        if self.observation_tasks is not None:self.observation_tasks.contact(self,rid,site)
+
+    def _observation_visits(self,order,serviced):
+        if self.observation_tasks is not None:self.observation_tasks.move_visits(self,order,serviced)
 
     def _valid_destination(self,r,target,o):
         if not isinstance(target,str):return False
@@ -281,6 +298,7 @@ class Engine:
         actions={} if actions is None else actions
         if not isinstance(actions,dict) or any(r not in self.robots for r in actions):raise ValueError('actions must map known robot IDs to destination IDs')
         self.last_events=[]; self._sense(); order=self._order()
+        self._begin_observation_tasks()
         runtime=self.worker_runtime
         if runtime is not None:
             if actions and not runtime.all_native():
@@ -289,6 +307,7 @@ class Engine:
         # External proposals are taken only for robots with no active destination.
         for rid in order:
             r=self.robots[rid]
+            if self._observing(rid):continue
             if r.target is not None:
                 if rid in actions:self.invalid+=1;self._event('invalid',robot=rid,reason='active operation')
                 continue
@@ -308,7 +327,7 @@ class Engine:
                 if self.cfg.observation in ('global','local_sync'):
                     for repo in self.peer_records.values():repo[rid]=self._peer(r)
         # Transfers take one tick. A visit can fulfill several requests in B-L.
-        serviced=set()
+        serviced=set(self.observation_tasks.blocked) if self.observation_tasks is not None else set()
         for rid in order:
             r=self.robots[rid]
             if self.worker_maps:
@@ -323,10 +342,12 @@ class Engine:
                     qid,start=s.queue.popleft();r.stock-=1;r.delivered_trip+=1;r.served+=1;self.served+=1;self.total_wait_completed+=self.tick-start
                     self._event('serve',robot=rid,site=target,request=qid,wait_ticks=self.tick-start)
                 if self.cfg.profile=='b0' and n:s.volume=1.
+                self._observe_contact(rid,s)
                 r.last_site=target;self._event('visit',robot=rid,site=target,delivered=n)
             r.target=None;r.blocked=0;serviced.add(rid)
         # Refresh after transfers so that departed/fulfilled demand observations are not stale.
         self._sense()
+        self._observation_visits(order,serviced)
         progress=set()
         if self.worker_maps:self._local_move(order,serviced,self._release_local_legacy)
         for _ in range(0 if self.worker_maps else self.cfg.speed):
@@ -365,6 +386,13 @@ class Engine:
         if self.cfg.profile=='b0':assert all(len(s.queue)<=1 and (not s.queue or s.volume==0) for s in self.sites.values())
     def metrics(self):
         result={'profile':self.cfg.profile,'policy':self.cfg.policy,'seed':self.cfg.seed,'tick':self.tick,'sim_seconds':self.tick*self.cfg.dt,'generated':self.generated,'served':self.served,'pending':self.generated-self.served,'served_fraction':self.served/self.generated if self.generated else None,'backlog_item_seconds':self.wait_ticks*self.cfg.dt,'mean_completed_wait_seconds':self.total_wait_completed*self.cfg.dt/self.served if self.served else None,'distance_cells':sum(r.distance for r in self.robots.values()),'refills':sum(r.refills for r in self.robots.values()),'blocked_or_conflict_events':self.conflicts,'invalid':self.invalid,'kitchen_count':len(self.kitchens),'kitchen_layout':json.dumps([asdict(k) for k in self.kitchens.values()],separators=(',',':'))}
+        if self.observation_tasks is not None:
+            result.update(discovery_scope=self.cfg.discovery.scope,discovery_window=self.cfg.discovery.window,
+                          scan_period_ticks=self.cfg.discovery.period_ticks,scan_duration_ticks=self.cfg.discovery.duration_ticks,
+                          demand_memory=self.cfg.discovery.memory,demand_prediction=self.cfg.discovery.predict,
+                          observation_explore=self.cfg.discovery.explore,**self.observation_tasks.metrics(self))
+        if self.cfg.initial_glass.mode!="reference":
+            result.update(initial_glass_mode=self.cfg.initial_glass.mode,initial_glass_min=self.cfg.initial_glass.minimum,initial_glass_max=self.cfg.initial_glass.maximum)
         if self.cfg.information.restricted:
             result.update(information_scope='task_selection_peer_telemetry',**self.cfg.information.to_dict())
         if self.worker_maps:

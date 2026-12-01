@@ -96,7 +96,7 @@ class ActionModel:
             if "serve" in capabilities and observation.get("robot",{}).get("stock",0)>0:
                 # Only use known site records; prior/unobserved demand is not a confirmed zero.
                 allowed.extend(s["id"] for s in observation.get("sites",[])
-                               if s.get("source")!="prior" and s.get("count",0)>0
+                               if s.get("source") not in ("prior","unknown") and (s.get("count") or 0)>0
                                and s["id"] in observation.get("distances",{}))
         self.allowed=tuple(dict.fromkeys(allowed))
 

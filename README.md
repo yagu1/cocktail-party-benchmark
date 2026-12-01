@@ -61,3 +61,7 @@ Notebook parameter execution audit: [workflow](https://github.com/yagu1/cocktail
 ## Information ablation
 
 [Information ablation](docs/INFORMATION_ABLATION.md) adds independent task-selection peer telemetry switches, a matched B-L experiment runner (`python -m cocktail.ablation`), and Notebook 11. I1 preserves the native coordination/trajectory protocols; it is not an unknown-map comparison.
+
+## Demand discovery
+
+[Demand discovery](docs/DEMAND_DISCOVERY.md) adds explicit observation jobs and initial-only glass randomization. Notebook 12 compares scopes and windows with matched seeds.

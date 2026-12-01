@@ -25,7 +25,7 @@ class Policy:
         if self.name=='sweep':  # deterministic cyclic sweep, NOT original CAS reproduction
             keys=[s.id for s in reachable]; return keys[(keys.index(o.last_site)+1)%len(keys)] if o.last_site in keys else keys[0]
         if self.name=='nearest':
-            candidates=[s for s in reachable if s.estimate>0]
+            candidates=[s for s in reachable if s.estimate is not None and s.estimate>0]
             if candidates: return min(candidates,key=lambda s:(o.distances[s.id],s.id)).id
             return WAIT
         if self.name not in ('gr','gric'): return WAIT
@@ -33,6 +33,7 @@ class Policy:
         best=HOME if o.home_distance is not None and o.delivered_trip>0 else WAIT
         best_score=o.delivered_trip/max(1,ceil(o.home_distance/o.speed)+1) if best==HOME else 0.
         for s in reachable:
+            if s.estimate is None:continue
             travel=ceil(o.distances[s.id]/o.speed)
             # Earmark all observed teammates' remaining inventory en route to this site.
             earmarked=earmarked_units(o.peers,o.robot.id,s.id)

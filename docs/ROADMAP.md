@@ -55,3 +55,9 @@ See [SPATIAL_MODEL.md](SPATIAL_MODEL.md).
 - [ ] I4 dynamic occupancy and I5 static map; compare matched navigation assumptions.
 - [ ] I6 communication; I7 commitment mechanisms with explicit N/A conditions.
 - [ ] Compare conventional and LLM compensation under the same information/action budgets.
+
+## I2 progress
+
+- [x] Scheduled global/local demand scans, variable windows, memory/age, optional scan visits and initial-only glass randomization.
+- [ ] Agent-selected sensing actions and reservation-aware observation visits.
+- [ ] Independent target-location information (I3).

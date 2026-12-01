@@ -1,0 +1,25 @@
+name: I2 demand discovery pilot
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e .
+      - run: python -m cocktail.demand_ablation --profile bl --seconds 120 --seed-count 2 --windows 3 5 9 15 --visits --out /tmp/i2-bl
+      - run: python -m cocktail.demand_ablation --profile b0_mobile --seconds 120 --seed-count 2 --windows 3 9 15 --glass uniform --visits --out /tmp/i2-mobile
+      - run: python -m cocktail.demand_ablation --profile b0_mobile --seconds 120 --seed-count 2 --windows 9 --glass full --policies nearest gric --out /tmp/i2-full
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: i2-pilot
+          path: |
+            /tmp/i2-bl/
+            /tmp/i2-mobile/
+            /tmp/i2-full/

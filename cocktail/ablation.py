@@ -57,6 +57,7 @@ def run_trial(cfg,profile,policy,planner,case,information,human=None):
     cfg=replace(cfg,information=information)
     e=make_engine(cfg,profile,policy,planner,human)
     try:
+        initial_glasses={s.id:s.volume for s in e.sites.values()} if profile!='bl' else {}
         rid=next(iter(e.robots))
         probes=[{"tick":0,"worker":rid,"observation":e.observation(rid).as_dict()}]
         duplicate=0;contended=0;unassigned=0;active=0
@@ -85,6 +86,17 @@ def run_trial(cfg,profile,policy,planner,case,information,human=None):
              "condition_json":_json({"config":{k:v for k,v in cfg.to_dict().items() if k!="seed"},
                                      "profile":profile,"human":vars(human or HumanConfig()) if profile=="b0_mobile" else None,
                                      "idle_mode":"legacy","information_scope":"task_selection_peer_telemetry"})}
+        if profile!="bl" or cfg.discovery.enabled:
+            import statistics
+            first={}
+            for ev in requests:first.setdefault(ev["site"],ev["tick"]*cfg.dt)
+            times=list(first.values())
+            row.update(initial_glass_sha256=digest(initial_glasses),initial_glass_mean=statistics.mean(initial_glasses.values()) if initial_glasses else None,
+                       initial_glass_sd=statistics.pstdev(initial_glasses.values()) if initial_glasses else None,
+                       first_request_count=len(times),first_request_mean_s=statistics.mean(times) if times else None,
+                       first_request_sd_s=statistics.pstdev(times) if times else None,
+                       first_request_peak_10s=max(Counter(int(t//10) for t in times).values(),default=0),
+                       initial_glass_mode=cfg.initial_glass.mode)
         return row,probes
     finally:e.close()
 

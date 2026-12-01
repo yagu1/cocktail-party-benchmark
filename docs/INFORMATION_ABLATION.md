@@ -72,3 +72,7 @@ Audit checks B-L request sequence SHA256 equality across matched methods/conditi
 - Compensation: compare identical information and action budgets, conventional vs LLM components.
 
 Do not combine information removal with algorithm substitution until the isolated effects are established.
+
+## I2 implementation
+
+See [DEMAND_DISCOVERY.md](DEMAND_DISCOVERY.md) for explicit observation jobs and independently controlled discovery windows. I3 remains future work.

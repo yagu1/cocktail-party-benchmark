@@ -28,6 +28,7 @@ def conflicts(paths):
 class ReservedMixin:
     def __init__(self,cfg,policy,timing=Timing(),horizon=84):
         if cfg.map_mode!='oracle':raise ValueError('space-time reservations currently require oracle maps')
+        if cfg.discovery.enabled and (cfg.discovery.duration_ticks or cfg.discovery.explore):raise ValueError('I2 nonzero scan duration/observation visits require astar; reservation-aware jobs not implemented')
         super().__init__(cfg,policy,timing)
         self.resgrid=GridWorld(cfg.width,cfg.height,self.grid.blocked)
         self.horizon=horizon
@@ -87,7 +88,7 @@ class ReservedMixin:
     def _token_decide(self,r):
         if not r.stock:self._set(r,HOME);return
         o=self.observation(r.id)
-        candidates=[s for s in o.sites if s.count>0 and s.id in o.distances]
+        candidates=[s for s in o.sites if s.count is not None and s.count>0 and s.id in o.distances]
         for s in sorted(candidates,key=lambda s:(o.distances[s.id],s.id)):
             owner=self.token.get(s.id)
             if owner is None:

@@ -13,6 +13,7 @@ from .recent import AuctionNormalized
 from .connected import Reserved, ReservedAuction, POLICIES, conflicts
 from .mapf_backend import GridWorld
 from .policies import HOME
+from .discovery import initial_volumes
 
 @dataclass(frozen=True)
 class HumanConfig:
@@ -59,6 +60,7 @@ class MobileMixin:
         super().__init__(cfg,policy,timing)
         self.human=human
         if idle_mode not in ('legacy','patrol','perimeter','kitchen','stationary'):raise ValueError(idle_mode)
+        if cfg.discovery.enabled and idle_mode not in ('legacy','stationary'):raise ValueError('I2 uses explicit observation tasks; use legacy/stationary idle mode')
         if not isfinite(patrol_period_s) or patrol_period_s<cfg.dt:raise ValueError('invalid patrol period')
         self.patrol_period_ticks=ceil(patrol_period_s/cfg.dt-1e-10)
         w,h=cfg.width,cfg.height
@@ -112,7 +114,9 @@ class MobileMixin:
                     if n in remaining:remaining.remove(n);part.add(n);q.append(n)
             self.table_parts.append(frozenset(part))
         self.table_rings=[frozenset(n for p in part for n in self.human_grid.neighbors(p)) for part in self.table_parts]
-        for s in self.sites.values():s.volume=1.
+        if cfg.initial_glass.mode=='reference':
+            for s in self.sites.values():s.volume=1.
+        else:initial_volumes(cfg.initial_glass,self.sites,cfg.seed)
         self._social_update(initial=True)
         # The final mobile public/robot counter split supersedes the base
         # fixed-guest setup; do not retain pre-initialization sensor records.
@@ -425,7 +429,7 @@ class MobileMixin:
                     del self.busy[rid];self.interrupted_service+=1;self._event('service_interrupted',robot=rid,target=r.target);self._release(r)
         # Cancel assignments whose request was fulfilled by another agent or
         # self-service. A moving reserved path cannot be truncated alone.
-        stale=[] if self.worker_maps else [rid for rid,r in self.robots.items() if r.target is not None and r.target!=HOME and not self.sites[r.target].queue]
+        stale=[] if self.worker_maps or self.observation_tasks is not None else [rid for rid,r in self.robots.items() if r.target is not None and r.target!=HOME and not self.sites[r.target].queue]
         if stale and hasattr(self,'paths') and any(len(self.paths[rid])>1 for rid in stale):
             self.paths={rid:[r.pos] for rid,r in self.robots.items()};self.path_resets+=1
             self._event('trajectory_invalidate',reason='request_already_fulfilled',robots=list(self.robots))

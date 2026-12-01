@@ -85,7 +85,8 @@ class WorkerRuntime:
         busy=rid in getattr(e,"busy",{})
         w.self_state.status=("loading" if own["target"]=="HOME" else "serving") if busy else (
             "moving" if own["target"] is not None else ("patrolling" if rid in getattr(e,"idle_goals",{}) else "idle"))
-        w.observation.mode=e.cfg.observation
+        if e._observing(rid):w.self_state.status="observing"
+        w.observation.mode=e.cfg.discovery.scope if e.cfg.discovery.enabled else e.cfg.observation
         w.observation.record=raw
         w.demand.records=copy.deepcopy(list(raw["sites"]))
         w.resource.own={"stock":own["stock"],"capacity":raw["capacity"],"delivered_trip":raw["delivered_trip"]}
