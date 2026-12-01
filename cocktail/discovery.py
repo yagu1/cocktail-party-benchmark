@@ -163,7 +163,7 @@ class ObservationTasks:
     def assigned(self,e,r,target):
         if target not in self.targets:return
         self.active_started+=1
-        e._event("observe_task_assign",robot=r.id,target=target,kind=self.targets[target]["kind"],stock=r.stock)
+        e._event("observe_task_assign",robot=r.id,target=target,target_kind=self.targets[target]["kind"],stock=r.stock)
 
     def arrived(self,e,r):
         target=r.target
