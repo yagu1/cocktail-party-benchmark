@@ -4,6 +4,7 @@ from pathlib import Path
 import json, math, random, re
 from .information import InformationConfig
 from .discovery import DiscoveryConfig, InitialGlassConfig
+from .circulation import CirculationConfig
 
 Pos = tuple[int, int]
 
@@ -80,6 +81,7 @@ class Config:
     discovery: DiscoveryConfig = DiscoveryConfig()
     initial_glass: InitialGlassConfig = InitialGlassConfig()
     refill_threshold: int | None = None  # None: original policy, otherwise mandatory refill at <= threshold
+    circulation: CirculationConfig = CirculationConfig()
 
     @property
     def kitchen_specs(self):
@@ -90,10 +92,14 @@ class Config:
                             self.kitchen_width,self.kitchen_height),)
 
     def __post_init__(self):
-        for name,cls in (("discovery",DiscoveryConfig),("initial_glass",InitialGlassConfig)):
+        for name,cls in (("discovery",DiscoveryConfig),("initial_glass",InitialGlassConfig),("circulation",CirculationConfig)):
             value=getattr(self,name)
             if isinstance(value,dict):object.__setattr__(self,name,cls(**value))
             if not isinstance(getattr(self,name),cls):raise ValueError(f"invalid {name}")
+        if self.circulation.enabled:
+            if self.profile!="b0" or not self.discovery.active_visits or self.map_mode!="oracle" or self.observation!="global":raise ValueError("circulation requires B0-mobile with active local observation and oracle geometry")
+            if self.circulation.scout_count>=self.robots:raise ValueError("at least one delivery worker required")
+            if len(self.circulation.beverages)>self.capacity:raise ValueError("initial balanced loading requires at least one slot per beverage type")
         if self.discovery.enabled and (self.map_mode!="oracle" or self.observation!="global"):
             raise ValueError("I2 discovery requires oracle map and global peer reference; demand is independently sensed")
         if self.refill_threshold is not None and (type(self.refill_threshold) is not int or not 0<=self.refill_threshold<self.capacity):
@@ -195,8 +201,10 @@ class Observation:
     spatial: dict | None = None
     discovery: dict | None = None
     refill_threshold: int | None = None
+    circulation: dict | None = None
     def as_dict(self):
         result=asdict(self)
+        if self.circulation is None:result.pop('circulation')
         if self.refill_threshold is None:result.pop('refill_threshold')
         if self.discovery is None:result.pop('discovery')
         if self.spatial is None:result.pop('spatial')  # preserve reference observation schema

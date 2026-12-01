@@ -14,6 +14,7 @@ from .connected import Reserved, ReservedAuction, POLICIES, conflicts
 from .mapf_backend import GridWorld
 from .policies import HOME
 from .discovery import initial_volumes
+from .circulation import Circulation
 
 @dataclass(frozen=True)
 class HumanConfig:
@@ -53,6 +54,7 @@ class Person:
     table: int | None = None
 
 class MobileMixin:
+    supports_circulation=True
     def __init__(self,cfg,policy,timing=Timing(),human=HumanConfig(),idle_mode="legacy",patrol_period_s=2.0):
         if cfg.profile!='b0':raise ValueError('mobile guests use the B0 demand profile')
         if cfg.map_mode!='oracle' and idle_mode not in ('legacy','stationary'):
@@ -121,6 +123,9 @@ class MobileMixin:
         # The final mobile public/robot counter split supersedes the base
         # fixed-guest setup; do not retain pre-initialization sensor records.
         self._init_worker_maps()
+        if cfg.circulation.enabled:
+            if idle_mode not in ('legacy','stationary'):raise ValueError('circulation requires legacy/stationary idle mode')
+            self.circulation=Circulation(self)
         self.last_events=[];self._sense();self.check()
 
     def _social_graph(self):
@@ -234,11 +239,20 @@ class MobileMixin:
         if self.worker_maps:return o
         # A rate policy requires an estimated return path; temporary isolation
         # is represented as an unavailable candidate, not a fictitious distance.
-        return replace(o,distances={k:v for k,v in o.distances.items() if k in self.home_distances or self._active_observation(k)})
+        distances={k:v for k,v in o.distances.items() if k in self.home_distances or self._active_observation(k)}
+        if self.circulation is None:return replace(o,distances=distances)
+        c=self.circulation
+        distances={k:v for k,v in distances.items() if self._active_observation(k) or c.candidate(rid,k)}
+        discovery=dict(o.discovery)
+        if not c.is_observer(rid):discovery['active_candidates']=[]
+        return replace(o,distances=distances,discovery=discovery,circulation=c.worker_state(rid))
 
     def _rate(self,r):
         # If the station is temporarily fully occupied, loaded robots can still
         # wait safely rather than divide by a missing home distance.
+        if self.circulation is not None:
+            if self._needs_refill(r) and self.observation(r.id).home_distance is None:return 'WAIT'
+            return super()._rate(r)
         if not self.worker_maps and self.observation(r.id).home_distance is None:
             if self.cfg.refill_threshold is None and not self.cfg.discovery.active_visits:
                 if r.stock:return "WAIT"
@@ -377,6 +391,9 @@ class MobileMixin:
                     p.self_ticks=0;p.destination=None;p.social='seek'
                 p.drink='drinking'
                 continue
+            if self.circulation is not None and p.drink not in ('self_seek','self_service'):
+                deposited=self.circulation.deposit(s)
+                if deposited:self._leave(p,groups,'glass_deposited')
             if p.drink=='drinking':p.drink='waiting'
             if h.self_seek_enabled and p.drink=='waiting' and (self.tick-s.queue[0][1])*dt>=h.wait_limit_s:
                 self._leave(p,groups,'drink_timeout');p.drink='self_seek';p.self_ticks=0
@@ -389,6 +406,7 @@ class MobileMixin:
             if s.pos not in self.station_access:p.drink='self_seek';p.self_ticks=0;continue
             p.drink='self_service';p.self_ticks+=1
             if p.self_ticks>=ceil(h.self_service_s/dt-1e-10) and s.queue:
+                if self.circulation is not None:self.circulation.self_serve(s,self._kitchen_at(s.pos,guest=True))
                 qid,start=s.queue.popleft();s.volume=1.;p.self_served+=1;self.self_served+=1
                 w=self.tick-start;self.self_wait_ticks+=w;self.total_wait_completed+=w
                 p.drink='drinking';p.social='seek';p.destination=None;p.self_ticks=0
@@ -405,9 +423,10 @@ class MobileMixin:
             for gid in ids:
                 p=self.people[gid];s=self.sites[gid]
                 if gid in held or p.drink=='self_service':continue
-                if p.drink!='self_seek' and (not h.social_mobility or p.social in ('talk','linger')):continue
+                deposit_goals=self.circulation.deposit_goals(s) if self.circulation is not None and p.drink!='self_seek' else set()
+                if p.drink!='self_seek' and not deposit_goals and (not h.social_mobility or p.social in ('talk','linger')):continue
                 extra=(occupied|claimed)-{s.pos}
-                goals=set(self.station_access)-extra if p.drink=='self_seek' else self._social_goals(gid,extra)
+                goals=set(self.station_access)-extra if p.drink=='self_seek' else (deposit_goals-extra-{s.pos} if deposit_goals else self._social_goals(gid,extra))
                 # Keep a destination until reached or invalidated. Randomize among
                 # nearby alternatives on initial choice, biased toward proximity.
                 d,parents=self.human_grid.paths(s.pos,extra)
@@ -461,6 +480,7 @@ class MobileMixin:
         if site.id in fresh or site.volume<=0:return
         noise=self.human.sip_noise
         amount=self.cfg.dt/self.cfg.drink_time*self.sip_rng[site.id].uniform(1-noise,1+noise)
+        if self.circulation is not None:amount*=self.circulation.types[self.circulation.requested[site.id]].consumption_factor
         talking=self.people[site.id].social=='talk'
         amount*=self.human.talk_drink_factor if talking else 1.
         actual=min(site.volume,amount)
@@ -470,6 +490,7 @@ class MobileMixin:
         if site.volume<=1e-12:
             site.volume=0.
             if not site.queue:self._request(site)
+        if self.circulation is not None:self.circulation.sync_guest(site)
 
     def check(self):
         if not hasattr(self,'people'):return super().check()
@@ -482,6 +503,7 @@ class MobileMixin:
         assert self.served==sum(r.served for r in self.robots.values())
         assert self.self_served==sum(p.self_served for p in self.people.values())
         assert all(len(s.queue)<=1 and 0<=s.volume<=1 and (not s.queue or s.volume==0) for s in self.sites.values())
+        if self.circulation is not None:self.circulation.check()
         if hasattr(self,'paths'):
             assert not conflicts(self.paths)
             assert all(path[0]==self.robots[rid].pos and not any(q in self.guests for q in path) for rid,path in self.paths.items())
@@ -489,6 +511,7 @@ class MobileMixin:
     def metrics(self):
         m=super().metrics()
         if not hasattr(self,'people'):return m
+        if self.circulation is not None:m.update(self.circulation.metrics())
         n=self.served+self.self_served
         groups,links,tables,_=self._social_graph()
         m.update(direct_edges=sum(map(len,links.values()))//2, max_direct_group=max((len(gs) for gs,ts in groups.values() if not ts),default=0),max_table_group=max((len(gs) for gs,ts in groups.values() if ts),default=0),profile='b0_mobile',social_mobility=self.human.social_mobility,self_seek_enabled=self.human.self_seek_enabled,table_width=self.cfg.table_width,table_height=self.cfg.table_height,robot_served=self.served,self_served=self.self_served,total_fulfilled=n,pending=self.generated-n,
@@ -511,6 +534,7 @@ class MobileMixin:
         m=super().state();m['profile']='b0_mobile';m['human_config']=asdict(self.human)
         groups,links,tables,facing=self._social_graph()
         m['people']=[dict(asdict(p),pos=self.sites[g].pos,drink_gauge=self.sites[g].volume*100,pending=len(self.sites[g].queue),links=sorted(links.get(g,())),table=tables.get(g),facing=facing.get(g),group=list(groups.get(g,((g,),()))[0])) for g,p in self.people.items()]
+        if self.circulation is not None:m['circulation']=self.circulation.snapshot()
         m['table_parts']=[sorted(part) for part in self.table_parts]
         m['paths']=getattr(self,'paths',{});m['robot_access']=self.robot_access;m['public_access']=self.station_access;m['kitchen_bays']=self.kitchen_bays;m['idle_goals']=self.idle_goals;m['perimeter_route']=self.perimeter_route if self.idle_mode=='perimeter' else [];return m
 

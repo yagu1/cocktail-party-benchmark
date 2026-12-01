@@ -66,6 +66,9 @@ class ObservationTasks:
         e.memories[rid].update(rows)
         self.last_scan[rid]={row[0] for row in rows}
         self.ever_seen[rid].update(self.last_scan[rid])
+        if e.circulation is not None:
+            table_ids=[t.id for t in e.circulation.tables.values() if any(max(abs(x-r.pos[0]),abs(y-r.pos[1]))<=rad for x,y in t.cells) or e.circulation.table_adjacent(r.pos,t)]
+            e.circulation.report(rid,sorted(self.last_scan[rid]),table_ids,reset=not self.cfg.memory)
         self.completed+=1;self.records+=len(rows)
         e._event("observe_complete",robot=rid,scope=self.cfg.scope,window=self.cfg.window,site_ids=[row[0] for row in rows])
 
@@ -89,6 +92,7 @@ class ObservationTasks:
     def contact(self,e,rid,site):
         e.memories[rid].update([(site.id,len(site.queue),e.tick,"contact:"+rid)])
         self.ever_seen[rid].add(site.id);self.contact_records+=1
+        if e.circulation is not None:e.circulation.contact(rid,site)
 
     def move_visits(self,e,order,serviced):
         # Optional exploration, distinct from pure information ablation.
@@ -136,7 +140,7 @@ class ObservationTasks:
                 # Table perimeter and one extra cell beyond it (vantage points).
                 # Geometry/occupancy remain oracle in I2, never demand counts.
                 goals=tuple(sorted({(x+dx,y+dy) for x,y in v["cells"] for dx in range(-2,3) for dy in range(-2,3)
-                              if 0<abs(dx)+abs(dy)<=2 and 0<=x+dx<e.cfg.width and 0<=y+dy<e.cfg.height
+                              if 0<abs(dx)+abs(dy)<=(1 if e.cfg.circulation.enabled else 2) and 0<=x+dx<e.cfg.width and 0<=y+dy<e.cfg.height
                               and (x+dx,y+dy) not in e.grid.blocked}))
             e.goals[key]=goals
             distances=[e.home_map[p] for p in goals if p in e.home_map]
@@ -171,8 +175,10 @@ class ObservationTasks:
         if r.id not in self.visit_remaining:
             self.visit_remaining[r.id]=self.cfg.visit_dwell_ticks
             e._event("observe_task_start",robot=r.id,target=target)
-        self.active_dwell+=1;self.visit_remaining[r.id]-=1
+        self.active_dwell+=1
+        if self.visit_remaining[r.id]>0:self.visit_remaining[r.id]-=1
         if self.visit_remaining[r.id]==0:
+            if e.circulation is not None and not e.circulation.collect_at_visit(r,target):return False
             self.visit_remaining.pop(r.id)
             self.started+=1;self.sample(e,r.id)
             self.active_completed+=1;self.visit_counts[r.id]+=1

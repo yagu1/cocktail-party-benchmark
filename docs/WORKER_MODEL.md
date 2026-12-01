@@ -81,3 +81,5 @@ See Notebook 09 for a CPU example and Notebook 06 for optional real LLM inferenc
 ## Spatial composition
 
 In non-oracle modes each embodied WorkerModel has its own WorkerMap. The detached map snapshot appears in context.observation.spatial; reachable frontier waypoints (WP:x:y) are permitted movement actions, alongside observed service destinations and discovered HOME. No hidden object position or true path cost is injected. Coordinator reports contain only the sending worker's own information, not a shared truth map. See [SPATIAL_MODEL.md](SPATIAL_MODEL.md) for modes and limits.
+
+Circulation adds scoped observed guest/table resource records, typed own stock and collection occupancy to the Worker context; fixed role gating is configured in CirculationConfig. See [GLASS_CIRCULATION.md](GLASS_CIRCULATION.md).

@@ -13,7 +13,7 @@ class WorkerRuntime:
         self.engine=engine
         self.directory=Path(directory) if directory is not None else None
         self.workers={};self.by_body={};self.pending=[]
-        specs=[WorkerSpec.physical(rid) for rid in engine.robots] if specs is None else [
+        specs=[WorkerSpec.physical(rid,roles=(engine.circulation.roles[rid],) if engine.circulation is not None else ("delivery",)) for rid in engine.robots] if specs is None else [
             s if isinstance(s,WorkerSpec) else WorkerSpec(**s) for s in specs]
         decisions=decisions or {}
         ids={s.id for s in specs}
@@ -91,6 +91,8 @@ class WorkerRuntime:
         w.observation.record=raw
         w.demand.records=copy.deepcopy(list(raw["sites"]))
         w.resource.own={"stock":own["stock"],"capacity":raw["capacity"],"delivered_trip":raw["delivered_trip"]}
+        if raw.get("circulation"):
+            w.resource.own.update({k:v for k,v in raw["circulation"].items() if not k.startswith("observed_")})
         w.resource.peers=copy.deepcopy(list(raw["peers"]))
         w.action.update(raw,w.spec.capabilities)
 

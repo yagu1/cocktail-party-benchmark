@@ -27,6 +27,7 @@ def conflicts(paths):
 
 class ReservedMixin:
     def __init__(self,cfg,policy,timing=Timing(),horizon=84):
+        if cfg.circulation.enabled:raise ValueError('glass circulation currently requires A*')
         if cfg.map_mode!='oracle':raise ValueError('space-time reservations currently require oracle maps')
         if cfg.discovery.enabled and (cfg.discovery.duration_ticks or cfg.discovery.explore):raise ValueError('I2 nonzero scan duration/observation visits require astar; reservation-aware jobs not implemented')
         super().__init__(cfg,policy,timing)

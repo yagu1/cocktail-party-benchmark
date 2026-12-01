@@ -68,7 +68,7 @@ class CommandDecision:
 
 
 def _nearest(context):
-    if HOME in context.allowed_actions and context.resource["own"].get("stock",0)<=(context.observation.get("refill_threshold") or 0):
+    if HOME in context.allowed_actions and (context.resource["own"].get("needs_home") or context.resource["own"].get("stock",0)<=(context.observation.get("refill_threshold") or 0)):
         return DecisionProposal(HOME)
     ds=context.observation.get("distances",{})
     visits=[q for q in (context.observation.get("discovery") or {}).get("active_candidates",[]) if q["id"] in context.allowed_actions]

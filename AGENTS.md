@@ -13,3 +13,5 @@ Never use EnvironmentMap or true Grid to compute a restricted worker's path, rea
 Information ablation must preserve a matched I0 and distinguish task telemetry from commitment/protocol and execution information. Mask unknown fields as null with known_fields; do not silently substitute an algorithm or conflate missing data with zero. See docs/INFORMATION_ABLATION.md.
 
 InitialGlassConfig applies only at initialization; always restore full glasses after delivery or self-refill. I2 must not read hidden demand outside explicit observation or contact. See docs/DEMAND_DISCOVERY.md.
+
+In circulation mode never update scalar stock/volume without matching glass ownership/volume ledger changes. New supply always full; initial randomization only. Keep observed resource data separate from true ledger. See docs/GLASS_CIRCULATION.md.

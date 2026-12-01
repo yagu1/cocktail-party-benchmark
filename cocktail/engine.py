@@ -11,6 +11,8 @@ from .discovery import ObservationTasks, initial_volumes
 
 class Engine:
     def __init__(self,cfg:Config):
+        if cfg.circulation.enabled and not getattr(self,'supports_circulation',False):raise ValueError('glass circulation currently requires B0-mobile A*')
+        self.circulation=None
         self.cfg=cfg; self.tick=0; self.generated=0; self.served=0; self.wait_ticks=0; self.conflicts=0; self.invalid=0
         self.seq=0; self.events=[]; self.last_events=[]; self.total_wait_completed=0
         self.arrival_rng=random.Random(cfg.seed+10001); self.layout_rng=random.Random(cfg.seed+20003)
@@ -232,6 +234,7 @@ class Engine:
         if self.observation_tasks is not None:self.observation_tasks.move_visits(self,order,serviced)
 
     def _needs_refill(self,r):
+        if self.circulation is not None:return self.circulation.needs_home(r)
         threshold=self.cfg.refill_threshold
         return r.stock==0 if threshold is None else r.stock<=threshold
 
@@ -246,8 +249,8 @@ class Engine:
     def _valid_destination(self,r,target,o):
         if not isinstance(target,str):return False
         if target==WAIT:return True
-        if target==HOME:return o.home_distance is not None and (self.cfg.refill_threshold is None or self._needs_refill(r))
-        if self.cfg.refill_threshold is not None and self._needs_refill(r):return False
+        if target==HOME:return o.home_distance is not None and (self.circulation is not None and self._needs_refill(r) or self.circulation is None and (self.cfg.refill_threshold is None or self._needs_refill(r)))
+        if (self.cfg.refill_threshold is not None or self.circulation is not None) and self._needs_refill(r):return False
         if self._active_observation(target):return any(q["id"]==target for q in (o.discovery or {}).get("active_candidates",[]))
         if self.worker_maps and parse_waypoint(target) is not None:
             return any(q['id']==target for q in o.spatial['frontiers'])

@@ -67,3 +67,9 @@ See [SPATIAL_MODEL.md](SPATIAL_MODEL.md).
 - [x] Known table/node observation targets, actual travel and dwell, native seven-policy allocation adapters.
 - [x] Independent remaining-stock refill threshold and replay Notebook 13.
 - [ ] Joint task utility (observation vs service), adaptive visit timing and communication; compare same action budgets.
+
+## Glass circulation
+
+- [x] Opt-in glass ownership, typed drinks, table/collection limits, deposit, exchange, unload and refill.
+- [x] Fixed scout/collector roles and ideal none/peer/central report sharing, Notebook 14.
+- [ ] Dynamic roles, optimized loading, map/communication constraints, reservation-aware circulation, washing/reuse.

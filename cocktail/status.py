@@ -9,7 +9,7 @@ import json
 import math
 import sqlite3
 
-KINDS=("kitchen","worker","guest")
+KINDS=("kitchen","worker","guest","table","glass","beverage")
 
 
 class StatusRegistry:
@@ -23,19 +23,19 @@ class StatusRegistry:
             if any(self.directory.iterdir()):
                 raise ValueError("status directory must be empty")
         try:
-            for kind,rows in self._objects().items():
-                for oid in rows:
-                    key=(kind,oid)
-                    path=str(self.directory/f"{kind}_{oid}.sqlite3") if self.directory is not None else ":memory:"
-                    conn=sqlite3.connect(path,check_same_thread=False)
-                    self.connections[key]=conn
-                    self.annotations[key]={"label":oid,"metadata":{}}
-                    conn.execute("CREATE TABLE status (id TEXT PRIMARY KEY, kind TEXT NOT NULL, tick INTEGER NOT NULL, payload TEXT NOT NULL)")
-                    conn.execute("CREATE TABLE changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tick INTEGER NOT NULL, patch TEXT NOT NULL)")
             self.sync()
         except Exception:
             self.close()
             raise
+
+    def _ensure(self,key):
+        if key in self.connections:return
+        kind,oid=key
+        path=str(self.directory/f'{kind}_{oid}.sqlite3') if self.directory is not None else ':memory:'
+        conn=sqlite3.connect(path,check_same_thread=False)
+        self.connections[key]=conn;self.annotations[key]={'label':oid,'metadata':{}}
+        conn.execute('CREATE TABLE status (id TEXT PRIMARY KEY, kind TEXT NOT NULL, tick INTEGER NOT NULL, payload TEXT NOT NULL)')
+        conn.execute('CREATE TABLE changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tick INTEGER NOT NULL, patch TEXT NOT NULL)')
 
     def _objects(self):
         e=self.engine
@@ -69,12 +69,20 @@ class StatusRegistry:
             if mobile is not None:
                 row.update(asdict(mobile));row["status"]=mobile.drink
             guests[gid]=row
-        return {"kitchen":kitchens,"worker":workers,"guest":guests}
+        result={"kitchen":kitchens,"worker":workers,"guest":guests}
+        if e.circulation is not None:
+            c=e.circulation
+            for rid,row in workers.items():row.update({k:v for k,v in c.worker_state(rid).items() if not k.startswith("observed_")})
+            for gid,row in guests.items():row.update(c.guest_state(gid))
+            for kid,row in kitchens.items():row["returned_glass_ids"]=list(c.returned[kid]);row["returned_glasses"]=len(c.returned[kid])
+            result.update(table={t.id:c.table_state(t) for t in c.tables.values()},glass={g.id:c.glass_state(g) for g in c.glasses.values()},beverage={b.id:asdict(b) for b in c.types.values()})
+        return result
 
     def sync(self):
         for kind,rows in self._objects().items():
             for oid,payload in rows.items():
                 key=(kind,oid)
+                self._ensure(key)
                 payload={**payload,**self.annotations[key],"kind":kind,"tick":self.engine.tick}
                 conn=self.connections[key]
                 with conn:
@@ -104,6 +112,7 @@ class StatusRegistry:
         serialized=json.dumps(patch,allow_nan=False)
         e=self.engine
         state_fields=set(patch)-{"label","metadata"}
+        if state_fields and e.circulation is not None:raise ValueError("circulation physical state is ledger-managed; use initial config")
         if state_fields and e.tick!=0: raise ValueError("physical initial-condition setters require tick 0")
         if "stock" in patch:
             r=e.robots[object_id];v=patch["stock"]

@@ -65,3 +65,5 @@ For legacy CLI use Config JSON and `python -m cocktail run --config configs/two_
 ## Logical worker actors
 
 The existing worker object status endpoint is the physical body status. New `SimulationSession.get_worker_models` and `GET /workers` expose all actors, including nonphysical coordinators, through a separate per-actor SQLite audit store. See [WORKER_MODEL.md](WORKER_MODEL.md) for the configuration, command and decision APIs.
+
+Circulation adds `table`, `glass`, `beverage` kinds with individual SQLite snapshots, including newly created glasses. The physical ledger is read-only to administrative setters (label/metadata remain writable); configure initial state via Config. See [GLASS_CIRCULATION.md](GLASS_CIRCULATION.md).

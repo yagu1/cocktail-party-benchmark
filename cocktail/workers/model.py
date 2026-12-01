@@ -92,12 +92,13 @@ class ActionModel:
         if "move" in capabilities:
             threshold=observation.get("refill_threshold")
             stock=observation.get("robot",{}).get("stock",0)
-            if threshold is not None and stock<=threshold:
+            circ=observation.get("circulation")
+            if (circ is not None and circ["needs_home"]) or (circ is None and threshold is not None and stock<=threshold):
                 if "refill" in capabilities and observation.get("home_distance") is not None:allowed.append("HOME")
                 self.allowed=tuple(allowed);return
             allowed.extend(q['id'] for q in (observation.get('spatial') or {}).get('frontiers',[]))
             allowed.extend(q['id'] for q in (observation.get('discovery') or {}).get('active_candidates',[]))
-            if threshold is None and "refill" in capabilities and observation.get("home_distance") is not None:
+            if circ is None and threshold is None and "refill" in capabilities and observation.get("home_distance") is not None:
                 allowed.append("HOME")
             if "serve" in capabilities and observation.get("robot",{}).get("stock",0)>0:
                 # Only use known site records; prior/unobserved demand is not a confirmed zero.

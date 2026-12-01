@@ -67,3 +67,5 @@ Notebook parameter execution audit: [workflow](https://github.com/yagu1/cocktail
 [Demand discovery](docs/DEMAND_DISCOVERY.md) adds explicit observation jobs and initial-only glass randomization. Notebook 12 compares scopes and windows with matched seeds.
 
 Active table observation and threshold refill: see [DEMAND_DISCOVERY.md](docs/DEMAND_DISCOVERY.md) and Notebook 13.
+
+Opt-in B0-mobile glass circulation: [GLASS_CIRCULATION.md](docs/GLASS_CIRCULATION.md), Notebook 14. Default OFF preserves reference.
