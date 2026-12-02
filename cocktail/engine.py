@@ -32,11 +32,14 @@ class Engine:
                         raise ValueError('table footprint overlaps another table, station, or boundary')
                     tables.update(part)
         self.tables=frozenset(tables)
-        self.environment_map=EnvironmentMap(cfg.width,cfg.height,self.tables|self.kitchen)
+        self.obstacles=frozenset(cfg.fixed_obstacles)
+        if self.obstacles & (self.tables|self.kitchen):raise ValueError('obstacle overlaps fixed equipment')
+        if (self.obstacles or cfg.fixed_guests is not None or cfg.fixed_robots is not None) and hasattr(self,'people'):raise ValueError('explicit geometry is static B0 only')
+        self.environment_map=EnvironmentMap(cfg.width,cfg.height,self.tables|self.kitchen|self.obstacles)
         self.worker_maps={}
         if cfg.map_mode!='oracle' and cfg.policy not in ('nearest','gr','gric','external'):
             raise ValueError('non-oracle maps support nearest/gr/gric/external only')
-        self.grid=Grid(cfg.width,cfg.height,tables|self.kitchen)
+        self.grid=Grid(cfg.width,cfg.height,tables|self.kitchen|self.obstacles)
         self.robot_ports=self._ports(self.grid)
         self.guest_ports=dict(self.robot_ports)
         self.home=self._all_ports(self.robot_ports); self.sites={}
@@ -45,7 +48,11 @@ class Engine:
         else:
             candidates=[(x,y) for y in range(1,cfg.height-1) for x in range(1,cfg.width-1) if (x,y) not in self.grid.blocked and (x,y) not in self.home and min(abs(x-k.anchor[0])+abs(y-k.anchor[1]) for k in self.kitchens.values())>2]
             if cfg.guests>len(candidates): raise ValueError('too many guests')
-            positions=self.layout_rng.sample(candidates,cfg.guests)
+            if cfg.fixed_guests is None:
+                positions=self.layout_rng.sample(candidates,cfg.guests)
+            else:
+                positions=list(cfg.fixed_guests)
+                if not set(positions)<=set(candidates):raise ValueError("fixed guest overlaps equipment or kitchen exclusion")
         for n,pos in enumerate(positions):
             name=f'S{n+1:03d}' if cfg.profile=='bl' else f'G{n+1:03d}'
             rate=max(cfg.lambda_min,self.layout_rng.gauss(cfg.lambda_mean,cfg.lambda_sd)) if cfg.profile=='bl' else 0.
@@ -62,7 +69,9 @@ class Engine:
         # Start at distinct cells near the station, with full payload.
         free.sort(key=lambda p:(min(abs(p[0]-k.anchor[0])+abs(p[1]-k.anchor[1]) for k in self.kitchens.values()),p))
         if cfg.robots>len(free): raise ValueError('too many robots')
-        self.robots={f'R{i+1:03d}':Robot(f'R{i+1:03d}',free[i],cfg.capacity,cfg.capacity) for i in range(cfg.robots)}
+        starts=free[:cfg.robots] if cfg.fixed_robots is None else list(cfg.fixed_robots)
+        if not set(starts)<=set(free):raise ValueError("fixed robot overlaps occupied cell")
+        self.robots={f'R{i+1:03d}':Robot(f'R{i+1:03d}',starts[i],cfg.capacity,cfg.capacity) for i in range(cfg.robots)}
         self._init_worker_maps()
         self.memories={r:Memory() for r in self.robots}; self.peer_records={r:{} for r in self.robots}
         if cfg.profile=='b0':initial_volumes(cfg.initial_glass,self.sites,cfg.seed)
@@ -75,6 +84,7 @@ class Engine:
             for q,v in d.items(): self.home_map[q]=min(v,self.home_map.get(q,v))
         self.home_distances={k:min(self.home_map[p] for p in ps if p in self.home_map) for k,ps in self.goals.items() if any(p in self.home_map for p in ps)}
         if any(s not in self.home_distances for s in self.sites): raise ValueError('unreachable demand site in layout')
+        if cfg.fixed_robots is not None and any(r.pos not in self.home_map for r in self.robots.values()):raise ValueError('unreachable fixed robot start')
         if self.observation_tasks is not None:self.observation_tasks.attach_goals(self)
         self._sense(); self.check()
     def _init_worker_maps(self):
@@ -438,10 +448,11 @@ class Engine:
                           mean_observed_fraction=sum(len(m.observed)/(m.width*m.height) for m in self.worker_maps.values())/len(self.worker_maps))
         return result
     def state(self):
-        return {'tick':self.tick,'config':self.cfg.to_dict(),'station':self.station,'kitchen':sorted(self.kitchen),'kitchens':self.kitchen_statuses(),'tables':sorted(self.tables),'sites':[{'id':s.id,'pos':s.pos,'rate':s.rate,'pending':len(s.queue),'volume':s.volume} for s in self.sites.values()],'robots':[asdict(r) for r in self.robots.values()],'metrics':self.metrics()}
+        return {'tick':self.tick,'config':self.cfg.to_dict(),'station':self.station,'kitchen':sorted(self.kitchen),'kitchens':self.kitchen_statuses(),'tables':sorted(self.tables),**({'obstacles':sorted(self.obstacles)} if self.obstacles else {}),'sites':[{'id':s.id,'pos':s.pos,'rate':s.rate,'pending':len(s.queue),'volume':s.volume} for s in self.sites.values()],'robots':[asdict(r) for r in self.robots.values()],'metrics':self.metrics()}
     def text(self):
         a=[['.' for _ in range(self.cfg.width)] for _ in range(self.cfg.height)]
         for x,y in self.tables:a[y][x]='T'
+        for x,y in self.obstacles:a[y][x]='#'
         for x,y in self.kitchen:a[y][x]='S'
         for s in self.sites.values():
             x,y=s.pos;a[y][x]=('!' if s.queue else 'G') if self.cfg.profile=='b0' else (str(min(9,len(s.queue))) if s.queue else ':')

@@ -82,6 +82,10 @@ class Config:
     initial_glass: InitialGlassConfig = InitialGlassConfig()
     refill_threshold: int | None = None  # None: original policy, otherwise mandatory refill at <= threshold
     circulation: CirculationConfig = CirculationConfig()
+    # Optional explicit static B0 geometry; defaults retain legacy layout.
+    fixed_obstacles: tuple[Pos, ...] = ()
+    fixed_guests: tuple[Pos, ...] | None = None
+    fixed_robots: tuple[Pos, ...] | None = None
 
     @property
     def kitchen_specs(self):
@@ -121,6 +125,19 @@ class Config:
         for name in ('width','height','robots','capacity','steps','stride','speed','guests','block_limit','radius','seed','table_count','table_width','table_height','kitchen_width','kitchen_height'):
             v=getattr(self,name)
             if type(v) is not int or v < (0 if name in ('radius','seed') else 1): raise ValueError(f'invalid {name}')
+        for name,count in (("fixed_obstacles",None),("fixed_guests",self.guests),("fixed_robots",self.robots)):
+            value=getattr(self,name)
+            if value is None and name!="fixed_obstacles":continue
+            if not isinstance(value,(list,tuple)):raise ValueError("invalid "+name)
+            if any(not isinstance(p,(list,tuple)) or len(p)!=2 or any(type(v) is not int for v in p) for p in value):
+                raise ValueError("invalid cell in "+name)
+            cells=tuple(tuple(p) for p in value)
+            if len(set(cells))!=len(cells) or any(not (0<=x<self.width and 0<=y<self.height) for x,y in cells):
+                raise ValueError("duplicate or out-of-bounds cell in "+name)
+            if count is not None and len(cells)!=count:raise ValueError("wrong count in "+name)
+            object.__setattr__(self,name,cells)
+        if (self.fixed_obstacles or self.fixed_guests is not None or self.fixed_robots is not None) and (self.profile!="b0" or self.discovery.enabled or self.circulation.enabled or self.map_mode!="oracle" or self.observation!="global"):
+            raise ValueError("explicit geometry currently supports static B0 global oracle only")
         if self.table_count not in (4,6): raise ValueError('table_count must be 4 or 6')
         if min(self.width,self.height)<12: raise ValueError('minimum grid is 12 x 12')
         if self.kitchens is not None:
@@ -142,7 +159,11 @@ class Config:
 
     @classmethod
     def load(cls,path): return cls(**json.loads(Path(path).read_text(encoding='utf-8')))
-    def to_dict(self): return asdict(self)
+    def to_dict(self):
+        result=asdict(self)
+        for key in ("fixed_obstacles","fixed_guests","fixed_robots"):
+            if result[key] in (None,()):result.pop(key)
+        return result
 
 @dataclass
 class Site:

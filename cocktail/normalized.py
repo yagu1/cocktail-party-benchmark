@@ -229,7 +229,7 @@ class Normalized(Engine):
         v=c.cell_m/c.dt;cycle=self.reference_route_m/v+c.capacity*(tm.load_s+tm.serve_s)
         rate=sum(s.rate for s in self.sites.values()) if c.profile=='bl' else c.guests/c.drink_time
         m.update(dt=c.dt,speed_m_s=v,capacity=c.capacity,drink_time=c.drink_time,potential_rate_s=rate,
-                 rho_ref=rate*cycle/(c.robots*c.capacity),reference_route_m=self.reference_route_m,guest_density=c.guests/((c.width*c.height-len(self.tables)-len(self.kitchen))*c.cell_m**2) if c.profile=='b0' else None,
+                 rho_ref=rate*cycle/(c.robots*c.capacity),reference_route_m=self.reference_route_m,guest_density=c.guests/((c.width*c.height-len(self.tables)-len(self.kitchen)-len(self.obstacles))*c.cell_m**2) if c.profile=='b0' else None,
                  eta=max(c.width,c.height)*c.cell_m/(v*c.drink_time),served_per_min=self.served*60/max(c.dt,self.tick*c.dt),
                  wait_per_guest_s=self.wait_ticks*c.dt/c.guests if c.profile=='b0' else None)
         return m
